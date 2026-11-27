@@ -24,7 +24,6 @@ Layer-by-layer progress, removed pieces, and known gaps:
 | `PrintingTools.Cups` | none | Tested against an in-process fake CUPS server and read-only against a real local CUPS. Managed IPP/1.1 client (no libcups); submits `application/pdf` through Validate-Job + Print-Job. Covers Linux and macOS. |
 | `PrintingTools.Windows` | none | Compiles; untested on Windows. Win32 queue discovery, capability inspection, spool submission, and job monitoring; rendering arrives as an injected `IPrintRenderService`. |
 | `PrintingTools.Wpf` | WPF (LibreWPF) | Compiles against LibreWPF, not yet run. `WpfVisualContent`, `PrintLayout` attached properties, and `WpfRenderService` (bitmaps, XPS, raster PDF). Page setup and preview dialogs are not written yet. |
-| `PrintingTools.Linux` / `PrintingTools.MacOS` | Avalonia-era | Still in the tree, superseded by `PrintingTools.Cups`, pending removal. |
 
 There is no automatic adapter discovery any more: `PrintingToolsOptions.AdapterFactory` must be set, otherwise the
 registry resolves an adapter that reports every operation as unsupported.
@@ -35,13 +34,13 @@ registry resolves an adapter that reports every operation as unsupported.
   tiles, blank pages) is data that a renderer interprets.
 - `IPrintRenderService` has one shape for all output — `RenderBitmaps`, `CreateXps`, `CreatePdf` — replacing the
   Skia exporters and `IVectorPageRenderer`.
-- `PrintingTools.Linux` and `PrintingTools.MacOS` are replaced by `PrintingTools.Cups`.
-- Removed: `src/PrintingTools.UI`, the `PrintingTools` Avalonia bootstrapper, `samples/AvaloniaSample`,
+- `PrintingTools.Linux` and `PrintingTools.MacOS` are removed; `PrintingTools.Cups` replaces them.
+- Removed: `src/PrintingTools.UI`, the `PrintingTools` Avalonia bootstrapper, all of `samples/` (the Avalonia sample and the platform harnesses),
   `tests/PrintingTools.Tests`, and the vendored `exten/Avalonia` and `exten/wpf` submodules.
 - Added: `src/PrintingTools.Wpf` and `tests/PrintingTools.Wpf.Tests`.
 
-The harnesses in `samples/` and most of `docs/` and `site/` still describe the upstream Avalonia layout and have
-not been rewritten for this fork; the site is deployed manually until they are.
+Most of `docs/` and `site/` still describe the upstream Avalonia layout (including the removed harnesses and
+adapters) and have not been rewritten for this fork; the site is deployed manually until they are.
 
 ## Repository layout
 
@@ -51,9 +50,7 @@ not been rewritten for this fork; the site is deployed manually until they are.
 | `src/PrintingTools.Cups` | CUPS/IPP adapter and IPP codec, with `CupsPrintAdapterFactory`. |
 | `src/PrintingTools.Windows` | Win32 adapter, with `Win32PrintAdapterFactory`. |
 | `src/PrintingTools.Wpf` | WPF content, composer, and render service. Not packable yet. |
-| `src/PrintingTools.Linux`, `src/PrintingTools.MacOS` | Superseded, pending removal. |
 | `tests/` | xUnit suites for Core, Cups, Windows, and the WPF PDF writer. |
-| `samples/` | Upstream harnesses; not yet ported to this fork. |
 | `docs/`, `site/` | Notes and the Lunet documentation site; mostly upstream-era. |
 
 ## Building
@@ -64,8 +61,8 @@ Requires the .NET 10 SDK (`global.json` rolls forward from 10.0.100).
 dotnet build PrintingTool.sln -c Release
 ```
 
-The solution contains Core, Cups, Windows, and their test projects. It deliberately leaves out the WPF layer, the
-two superseded adapters, and the samples.
+The solution contains Core, Cups, Windows, and their test projects. It deliberately leaves out the WPF layer, which
+needs a LibreWPF checkout (`LibreWpfRoot`).
 
 ```bash
 dotnet test tests/PrintingTools.Core.Tests
