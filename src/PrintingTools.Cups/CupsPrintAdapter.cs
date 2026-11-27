@@ -10,7 +10,7 @@ namespace PrintingTools.Cups;
 /// <c>Validate-Job</c> + <c>Print-Job</c> and followed with <c>Get-Job-Attributes</c>. Rendering comes from the
 /// UI layer through <see cref="IPrintRenderService"/>.
 /// </summary>
-public sealed class CupsPrintAdapter : IPrintAdapter
+public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
 {
     private const string DiagnosticsCategory = "CupsPrintAdapter";
     private static readonly Core.Geometry.Vector TargetPrintDpi = new(300, 300);
@@ -167,7 +167,7 @@ public sealed class CupsPrintAdapter : IPrintAdapter
             var jobAttributes = CupsAttributeMapper.ToJobAttributes(session.Ticket.MergeWithCapabilities(capabilities), capabilities);
 
             var printerUri = _client.GetPrinterUri(printerName);
-            await ValidateJobAsync(printerName, printerUri, jobName, jobAttributes, session, cancellationToken).ConfigureAwait(false);
+            await ValidateJobAsync(printerName, printerUri, jobName, jobAttributes, session.Ticket, cancellationToken).ConfigureAwait(false);
 
             var submit = _client.CreateRequest(IppOperation.PrintJob, printerUri);
             AddJobOperationAttributes(submit, jobName, "application/pdf");
@@ -190,8 +190,58 @@ public sealed class CupsPrintAdapter : IPrintAdapter
         }
     }
 
+    public async Task<SubmittedDocument> SubmitDocumentAsync(
+        PrinterId printerId,
+        byte[] document,
+        string documentFormat,
+        string jobName,
+        PrintTicketModel? ticket = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentException.ThrowIfNullOrWhiteSpace(documentFormat);
+        if (document.Length == 0)
+        {
+            throw new ArgumentException("The document is empty.", nameof(document));
+        }
+
+        if (!string.Equals(documentFormat, "application/pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            // Queues take PDF (a real CUPS accepted application/pdf and rejected application/oxps); nothing here converts.
+            throw new NotSupportedException($"This adapter sends application/pdf only, not '{documentFormat}'.");
+        }
+
+        var printerName = printerId.Value;
+        var attributes = await GetPrinterAttributesAsync(printerName, CupsAttributeMapper.CapabilityAttributes, cancellationToken).ConfigureAwait(false);
+        if (!CupsAttributeMapper.AcceptsPdf(attributes))
+        {
+            throw new InvalidOperationException($"The queue '{printerName}' does not accept application/pdf, so this adapter cannot print to it.");
+        }
+
+        var capabilities = CupsAttributeMapper.ToCapabilities(attributes);
+        var requested = ticket ?? new PrintTicketModel(capabilities.GetDefaultPageMediaSize() ?? CommonPageMediaSizes.Letter)
+        {
+            Orientation = capabilities.GetDefaultOrientation(),
+            ColorMode = capabilities.GetDefaultColorMode(),
+            Copies = capabilities.GetDefaultCopies(),
+        };
+        var effective = requested.MergeWithCapabilities(capabilities);
+        var jobAttributes = CupsAttributeMapper.ToJobAttributes(effective, capabilities);
+        var printerUri = _client.GetPrinterUri(printerName);
+        var name = string.IsNullOrWhiteSpace(jobName) ? "Print Job" : jobName;
+
+        await ValidateJobAsync(printerName, printerUri, name, jobAttributes, effective, cancellationToken).ConfigureAwait(false);
+
+        var submit = _client.CreateRequest(IppOperation.PrintJob, printerUri);
+        AddJobOperationAttributes(submit, name, "application/pdf");
+        submit.Groups.Add(jobAttributes);
+        submit.Document = document;
+        var response = await _client.SendToPrinterAsync(submit, printerName, cancellationToken).ConfigureAwait(false);
+        return new SubmittedDocument(response.Group(IppTag.JobAttributes)?.GetInt32("job-id") ?? 0, effective.Warnings);
+    }
+
     private async Task ValidateJobAsync(
-        string printerName, string printerUri, string jobName, IppAttributeGroup jobAttributes, PrintSession session, CancellationToken cancellationToken)
+        string printerName, string printerUri, string jobName, IppAttributeGroup jobAttributes, PrintTicketModel ticket, CancellationToken cancellationToken)
     {
         var validate = _client.CreateRequest(IppOperation.ValidateJob, printerUri);
         AddJobOperationAttributes(validate, jobName, "application/pdf");
@@ -201,7 +251,7 @@ public sealed class CupsPrintAdapter : IPrintAdapter
         foreach (var unsupported in response.AllGroups(IppTag.UnsupportedAttributes).SelectMany(g => g.Attributes))
         {
             // CUPS substitutes or ignores these; surface them as ticket warnings rather than failing the job.
-            session.Ticket.AddWarning("IppUnsupportedAttribute", $"The queue does not support {unsupported.Name}={unsupported.First}.");
+            ticket.AddWarning("IppUnsupportedAttribute", $"The queue does not support {unsupported.Name}={unsupported.First}.");
         }
     }
 

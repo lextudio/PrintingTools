@@ -219,6 +219,106 @@ public class CupsAdapterTests
     }
 
     [Fact]
+    public async Task SubmitDocumentValidatesThenSendsThePdfAndReturnsTheJobId()
+    {
+        using var server = new FakeCupsServer();
+        var adapter = Adapter(server);
+        var ticket = new PrintTicketModel(CommonPageMediaSizes.A4) { Copies = 3, Duplex = DuplexingMode.TwoSidedLongEdge, ColorMode = ColorMode.Color };
+
+        var result = await adapter.SubmitDocumentAsync("office", PdfRenderService.Pdf, "application/pdf", "Report", ticket);
+
+        Assert.Equal(7, result.JobId);
+        Assert.Empty(result.Warnings); // everything asked for is supported
+        // Capabilities, validate, print: no session, no rendering, no polling.
+        Assert.Equal(new ushort[] { 0x000B, 0x0004, 0x0002 }, server.Operations());
+        var print = server.Requests.Single(r => r.Operation == 0x0002);
+        Assert.Equal(PdfRenderService.Pdf, print.Message.Document);
+        Assert.Equal("Report", print.Message.Group(IppTag.OperationAttributes)!.GetString("job-name"));
+        var job = print.Message.Group(IppTag.JobAttributes)!;
+        Assert.Equal(3, job.GetInt32("copies"));
+        Assert.Equal("two-sided-long-edge", job.GetString("sides"));
+        Assert.Equal("iso_a4_210x297mm", job.GetString("media"));
+    }
+
+    [Fact]
+    public async Task SubmitDocumentWithoutATicketUsesTheQueueDefaults()
+    {
+        using var server = new FakeCupsServer();
+
+        var result = await Adapter(server).SubmitDocumentAsync("office", PdfRenderService.Pdf, "application/pdf", "");
+
+        var print = server.Requests.Single(r => r.Operation == 0x0002);
+        Assert.Equal("Print Job", print.Message.Group(IppTag.OperationAttributes)!.GetString("job-name"));
+        var job = print.Message.Group(IppTag.JobAttributes)!;
+        // The fake queue's media-default is Letter (not the ticket model's own A4 default), it is one-sided and colour first.
+        Assert.Equal("na_letter_8.5x11in", job.GetString("media"));
+        Assert.Equal("one-sided", job.GetString("sides"));
+        Assert.Equal("color", job.GetString("print-color-mode"));
+        Assert.Equal(1, job.GetInt32("copies"));
+        Assert.Empty(result.Warnings);
+    }
+
+    [Fact]
+    public async Task SubmitDocumentReportsWhatTheQueueForcedIntoAnotherValue()
+    {
+        using var server = new FakeCupsServer();
+        var ticket = new PrintTicketModel(CommonPageMediaSizes.A4) { Duplex = DuplexingMode.TwoSidedShortEdge, Copies = 500, ColorMode = ColorMode.Color };
+
+        var result = await Adapter(server).SubmitDocumentAsync("office", PdfRenderService.Pdf, "application/pdf", "x", ticket);
+
+        // The fake queue has no short-edge duplex and caps copies at 99.
+        Assert.Contains(result.Warnings, w => w.Code == "DuplexUnsupported");
+        Assert.Contains(result.Warnings, w => w.Code == "CopiesUnsupported");
+        var job = server.Requests.Single(r => r.Operation == 0x0002).Message.Group(IppTag.JobAttributes)!;
+        Assert.Equal("one-sided", job.GetString("sides"));
+    }
+
+    [Fact]
+    public async Task SubmitDocumentReportsValidateJobsUnsupportedAttributesAndStillPrints()
+    {
+        using var server = new FakeCupsServer(unsupportedAttributeOnValidate: 1);
+
+        var result = await Adapter(server).SubmitDocumentAsync("office", PdfRenderService.Pdf, "application/pdf", "x");
+
+        Assert.Contains(result.Warnings, w => w.Code == "IppUnsupportedAttribute" && w.Message.Contains("sides"));
+        Assert.Contains((ushort)0x0002, server.Operations()); // CUPS substitutes the attribute: the job is still sent
+        Assert.Equal(7, result.JobId);
+    }
+
+    [Fact]
+    public async Task SubmitDocumentRefusesWhatItCannotSendBeforeAnyRequest()
+    {
+        using var server = new FakeCupsServer();
+        var adapter = Adapter(server);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => adapter.SubmitDocumentAsync("office", PdfRenderService.Pdf, "application/oxps", "x"));
+        await Assert.ThrowsAsync<ArgumentException>(() => adapter.SubmitDocumentAsync("office", Array.Empty<byte>(), "application/pdf", "x"));
+        Assert.Empty(server.Operations());
+    }
+
+    [Fact]
+    public async Task SubmitDocumentRefusesAQueueThatDoesNotAcceptPdfBeforePrinting()
+    {
+        using var server = new FakeCupsServer(documentFormats: new[] { "application/vnd.cups-raster" });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Adapter(server).SubmitDocumentAsync("office", PdfRenderService.Pdf, "application/pdf", "x"));
+
+        Assert.Contains("application/pdf", ex.Message);
+        Assert.DoesNotContain((ushort)0x0002, server.Operations());
+        Assert.DoesNotContain((ushort)0x0004, server.Operations());
+    }
+
+    [Fact]
+    public async Task SubmitDocumentSurfacesAValidateJobRejection()
+    {
+        using var server = new FakeCupsServer(failOperation: 0x0004);
+
+        await Assert.ThrowsAsync<IppException>(() => Adapter(server).SubmitDocumentAsync("office", PdfRenderService.Pdf, "application/pdf", "x"));
+
+        Assert.DoesNotContain((ushort)0x0002, server.Operations());
+    }
+
+    [Fact]
     public async Task UnsupportedValidateAttributesBecomeTicketWarningsNotFailures()
     {
         using var server = new FakeCupsServer(unsupportedAttributeOnValidate: 1);

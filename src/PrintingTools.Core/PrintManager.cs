@@ -32,6 +32,33 @@ public interface IPrintAdapter
     Task<PrintPreviewModel> CreatePreviewAsync(PrintSession session, CancellationToken cancellationToken = default);
 }
 
+/// <summary>The result of <see cref="IPrintDocumentSubmitter.SubmitDocumentAsync"/>.</summary>
+/// <param name="JobId">The backend's job id (0 when the backend did not report one).</param>
+/// <param name="Warnings">What had to be changed or ignored: ticket settings the queue cannot do (replaced by supported ones) and attributes it reported as unsupported.</param>
+public sealed record SubmittedDocument(int JobId, IReadOnlyList<CapabilityWarning> Warnings);
+
+/// <summary>
+/// An adapter that can submit a document someone else already produced (the PDF a WPF page was rendered to, say), without
+/// the pagination and rendering pipeline of <see cref="IPrintAdapter.PrintAsync"/>.
+/// </summary>
+public interface IPrintDocumentSubmitter
+{
+    /// <summary>
+    /// Submits <paramref name="document"/>, a complete document in <paramref name="documentFormat"/> (a MIME type such as
+    /// <c>application/pdf</c>), to the queue. The ticket, or the queue's own defaults when it is null, is validated against the
+    /// queue's capabilities first; what had to be changed comes back in <see cref="SubmittedDocument.Warnings"/>. A format this
+    /// adapter cannot send throws <see cref="NotSupportedException"/>; a queue that does not accept it throws
+    /// <see cref="InvalidOperationException"/>; both happen before anything is sent.
+    /// </summary>
+    Task<SubmittedDocument> SubmitDocumentAsync(
+        PrinterId printerId,
+        byte[] document,
+        string documentFormat,
+        string jobName,
+        PrintTicketModel? ticket = null,
+        CancellationToken cancellationToken = default);
+}
+
 public interface IPrintAdapterResolver
 {
     IPrintAdapter Resolve();
