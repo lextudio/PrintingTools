@@ -11,6 +11,14 @@ namespace PrintingTools.Wpf.RuntimeProbe;
 /// <summary>Entry points the test host calls by reflection; they return plain data only.</summary>
 public static class Probe
 {
+    static Probe()
+    {
+        // LibreWPF's portable media backend: registers the geometry, text and document services real WPF code needs.
+        // Looked up by name so that this assembly needs no compile-time reference to ProGPU.Wpf.
+        Type.GetType("System.Windows.Media.ProGPU.ProGpuWpfNativeMediaServices, ProGPU.Wpf", throwOnError: true)!
+            .GetMethod("Initialize")!.Invoke(null, null);
+    }
+
     private static WpfVisualContent Square(Color color, double size = 100)
     {
         var visual = new DrawingVisual();
@@ -135,6 +143,39 @@ public static class Probe
     {
         var image = new WpfRenderService().RenderBitmaps(new[] { Page(Square(Colors.Red)) }, new PrintingTools.Core.Geometry.Vector(96, 96)).Single();
         return Tuple.Create(image.Size.Width, image.Size.Height, image.Pixels);
+    }
+
+    private static string Kind(Action action)
+    {
+        try
+        {
+            action();
+            return "none";
+        }
+        catch (Exception ex)
+        {
+            return ex.GetType().Name;
+        }
+    }
+
+    /// <summary>Behaviour of LibreWPF's managed XpsDocumentWriter: "firstWrite;secondWrite;withPrintTicket".</summary>
+    public static string XpsWriterBehaviour()
+    {
+        string Run(Func<System.Windows.Xps.XpsDocumentWriter, Action> second, bool writeFirst)
+        {
+            using var stream = new MemoryStream();
+            using var package = System.IO.Packaging.Package.Open(stream, FileMode.Create, FileAccess.ReadWrite);
+            using var xps = new System.Windows.Xps.Packaging.XpsDocument(package);
+            var writer = System.Windows.Xps.Packaging.XpsDocument.CreateXpsDocumentWriter(xps);
+            var visual = Square(Colors.Red).Visual;
+            var first = writeFirst ? Kind(() => writer.Write(visual)) : "-";
+            return first + "/" + Kind(second(writer));
+        }
+
+        var visual2 = Square(Colors.Red).Visual;
+        return string.Join(";",
+            Run(w => () => w.Write(visual2), writeFirst: true),
+            Run(w => () => w.Write(visual2, new System.Printing.PrintTicket()), writeFirst: false));
     }
 
     public static string[] ListZip(byte[] zip)

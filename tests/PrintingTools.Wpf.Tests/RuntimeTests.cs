@@ -40,7 +40,11 @@ public class RuntimeTests
     public void NestedSelectionBoundsAreInRootCoordinates() =>
         Assert.Equal(new[] { 10d, 20d, 5d, 6d }, AlcHost.Call<double[]>("NestedSelection"));
 
-    [Fact(Skip = "Blocked in LibreWPF: ReachFramework calls the internal XpsDocumentWriter(XpsDocument) constructor, which the managed System.Printing does not provide yet (MissingMethodException).")]
+    [Fact]
+    public void XpsWriterIsSingleShotAndRefusesPrintTickets() =>
+        Assert.Equal("none/XpsWriterException;-/PlatformNotSupportedException", AlcHost.Call<string>("XpsWriterBehaviour"));
+
+    [Fact]
     public void XpsPackageContainsTheFixedDocument()
     {
         var xps = AlcHost.Call<byte[]>("Xps");
@@ -51,7 +55,7 @@ public class RuntimeTests
         Assert.Contains(names, n => n.EndsWith(".fdoc", StringComparison.OrdinalIgnoreCase));
     }
 
-    [Fact(Skip = "Blocked in LibreWPF: RenderTargetBitmap still calls the native wpfgfx_cor3 (MILFactory2.CreateFactory), which does not exist on macOS/Linux; it needs a managed implementation over ProGPU.")]
+    [Fact(Skip = "Blocked in LibreWPF: RenderTargetBitmap still calls the native wpfgfx_cor3 (MILFactory2.CreateFactory), which does not exist on macOS/Linux, even after ProGpuWpfNativeMediaServices.Initialize(); it needs a managed implementation over ProGPU.")]
     public void PdfIsWrittenForEveryPage()
     {
         var pdf = AlcHost.Call<byte[]>("Pdf", 2);
