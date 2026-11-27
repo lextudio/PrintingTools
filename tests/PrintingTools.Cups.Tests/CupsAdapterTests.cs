@@ -410,4 +410,144 @@ public class CupsAdapterTests
             Environment.SetEnvironmentVariable("CUPS_SERVER", saved);
         }
     }
+
+    [Fact]
+    public async Task GetJobMapsStateAndPageCountsFromImpressions()
+    {
+        using var server = new FakeCupsServer(jobState: 5);
+        var job = await Adapter(server).GetJobAsync("office", 7);
+
+        Assert.NotNull(job);
+        Assert.Equal(7, job!.Id);
+        Assert.Equal("Report", job.Name);
+        Assert.Equal(PrintJobState.Processing, job.State);
+        Assert.Equal(10, job.TotalPages);
+        Assert.Equal(7, job.PagesPrinted);
+        Assert.Equal(7, job.Position);
+    }
+
+    [Fact]
+    public async Task UnknownJobIsNull()
+    {
+        using var server = new FakeCupsServer();
+
+        Assert.Null(await Adapter(server).GetJobAsync("office", 404));
+    }
+
+    [Fact]
+    public async Task CancelJobSendsCancelJob()
+    {
+        using var server = new FakeCupsServer();
+
+        await Adapter(server).CancelJobAsync("office", 7);
+
+        var request = Assert.Single(server.Requests, r => r.Operation == (ushort)IppOperation.CancelJob);
+        var user = request.Message.Group(IppTag.OperationAttributes)!.Find("requesting-user-name");
+        Assert.NotNull(user);
+        Assert.Equal(IppTag.NameWithoutLanguage, user!.Tag);
+        Assert.Equal(Environment.UserName, user.First.AsString());
+    }
+
+    [Fact]
+    public async Task CancelJobRefusalSurfacesAsIppException()
+    {
+        using var server = new FakeCupsServer(failOperation: (ushort)IppOperation.CancelJob);
+
+        var ex = await Assert.ThrowsAsync<IppException>(() => Adapter(server).CancelJobAsync("office", 7));
+
+        Assert.Equal(0x0400, ex.Status);
+    }
+
+    [Fact]
+    public async Task NonNotFoundJobReadErrorThrows()
+    {
+        using var server = new FakeCupsServer(failOperation: (ushort)IppOperation.GetJobAttributes);
+
+        var ex = await Assert.ThrowsAsync<IppException>(() => Adapter(server).GetJobAsync("office", 7));
+
+        Assert.Equal(0x0400, ex.Status);
+    }
+
+    [Fact]
+    public async Task MissingJobGroupThrows()
+    {
+        using var server = new FakeCupsServer();
+
+        var ex = await Assert.ThrowsAsync<IppException>(() => Adapter(server).GetJobAsync("office", 405));
+
+        Assert.Equal(0, ex.Status);
+    }
+
+    [Fact]
+    public async Task GoneJobIsNull()
+    {
+        using var server = new FakeCupsServer();
+
+        Assert.Null(await Adapter(server).GetJobAsync("office", 410));
+    }
+
+    [Fact]
+    public async Task IncompleteImpressionPairFallsBackToSheets()
+    {
+        using var server = new FakeCupsServer(jobState: 5);
+        var job = await Adapter(server).GetJobAsync("office", 406);
+
+        Assert.NotNull(job);
+        Assert.Equal(5, job!.TotalPages);
+        Assert.Equal(3, job.PagesPrinted);
+    }
+
+    [Fact]
+    public async Task JobStateReasonsJoinsEveryKeyword()
+    {
+        using var server = new FakeCupsServer(jobState: 5);
+        var job = await Adapter(server).GetJobAsync("office", 407);
+
+        Assert.NotNull(job);
+        Assert.Equal("job-printing, none", job!.StateReasons);
+    }
+
+    [Fact]
+    public async Task IncompleteSheetPairDoesNotReportZeroOfThree()
+    {
+        using var server = new FakeCupsServer(jobState: 5);
+        var job = await Adapter(server).GetJobAsync("office", 408);
+
+        Assert.NotNull(job);
+        Assert.Equal(0, job!.TotalPages);
+        Assert.Equal(0, job.PagesPrinted);
+    }
+
+    [Fact]
+    public async Task GetJobsWithCompletedJobsUsesAll()
+    {
+        using var server = new FakeCupsServer(jobState: 5);
+
+        await Adapter(server).GetJobsAsync("office", includeCompleted: true);
+
+        var request = Assert.Single(server.Requests, r => r.Operation == (ushort)IppOperation.GetJobs);
+        Assert.Equal("all", request.Message.Group(IppTag.OperationAttributes)!.GetString("which-jobs"));
+    }
+
+    [Fact]
+    public async Task SheetsOnlyJobUsesSheetCounts()
+    {
+        using var server = new FakeCupsServer(jobState: 5);
+        var job = await Adapter(server).GetJobAsync("office", 8);
+
+        Assert.NotNull(job);
+        Assert.Equal(5, job!.TotalPages);
+        Assert.Equal(3, job.PagesPrinted);
+    }
+
+    [Fact]
+    public async Task GetJobsSendsTheNotCompletedFilterAndMapsEveryJob()
+    {
+        using var server = new FakeCupsServer(jobState: 5);
+        var jobs = await Adapter(server).GetJobsAsync("office");
+
+        Assert.Equal(new[] { 7, 9 }, jobs.Select(j => j.Id));
+        var request = Assert.Single(server.Requests, r => r.Operation == (ushort)IppOperation.GetJobs);
+        Assert.Equal("not-completed", request.Message.Group(IppTag.OperationAttributes)!.GetString("which-jobs"));
+    }
 }

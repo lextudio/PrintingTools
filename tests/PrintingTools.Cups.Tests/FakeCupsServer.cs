@@ -124,16 +124,81 @@ internal sealed class FakeCupsServer : IDisposable
                 response.Groups.Add(job);
                 break;
             case IppOperation.GetJobAttributes:
-                var state = new IppAttributeGroup(IppTag.JobAttributes);
-                state.Attributes.Add(new IppAttribute("job-state", IppTag.Enum,
-                    IppValue.FromInteger(_jobState != 0 ? _jobState : Interlocked.Increment(ref _jobPolls) < 2 ? 5 : 9, IppTag.Enum))); // processing, then completed
-                response.Groups.Add(state);
+                var requestedJobId = request.Groups[0].Find("job-id")?.First.AsInt32() ?? 0;
+                if (requestedJobId is 404 or 410)
+                {
+                    return new IppMessage { Code = requestedJobId == 404 ? (ushort)0x0406 : (ushort)0x0407, RequestId = request.RequestId, Groups = { operation } };
+                }
+
+                if (requestedJobId == 405)
+                {
+                    break; // success, but no JobAttributes group
+                }
+
+                var state = _jobState != 0 ? _jobState : Interlocked.Increment(ref _jobPolls) < 2 ? 5 : 9; // processing, then completed
+                response.Groups.Add(requestedJobId switch
+                {
+                    8 => Job(8, "Sheets", state, null, null, 5, 3),
+                    406 => Job(406, "Mixed", state, null, 7, 5, 3),
+                    407 => Job(407, "Reasons", state, 10, 7, 5, 3, new[] { "job-printing", "none" }),
+                    408 => Job(408, "SheetOnlyCompleted", state, null, null, null, 3),
+                    _ => Job(requestedJobId == 0 ? 7 : requestedJobId, "Report", state, 10, 7, 5, 3),
+                });
+                break;
+            case IppOperation.GetJobs:
+                response.Groups.Add(Job(7, "Report", 5, 10, 7, 5, 3));
+                response.Groups.Add(Job(9, "Invoice", 9, 2, 2, 2, 2));
+                break;
+            case IppOperation.CancelJob:
+                // CUPS only lets the job's owner cancel it; Print-Job used Environment.UserName.
+                if (!string.Equals(request.Groups[0].GetString("requesting-user-name"), Environment.UserName, StringComparison.Ordinal))
+                {
+                    return new IppMessage { Code = 0x0403, RequestId = request.RequestId, Groups = { operation } };
+                }
+
                 break;
             default:
                 return new IppMessage { Code = 0x0501, RequestId = request.RequestId, Groups = { operation } };
         }
 
         return response;
+    }
+
+    private static IppAttributeGroup Job(int id, string name, int state, int? impressions, int? impressionsCompleted, int? sheets, int? sheetsCompleted, string[]? reasons = null)
+    {
+        var group = new IppAttributeGroup(IppTag.JobAttributes);
+        group.Attributes.Add(new IppAttribute("job-id", IppTag.Integer, IppValue.FromInteger(id)));
+        group.Attributes.Add(new IppAttribute("job-name", IppTag.NameWithoutLanguage, IppValue.FromString(name, IppTag.NameWithoutLanguage)));
+        group.Attributes.Add(new IppAttribute("job-state", IppTag.Enum, IppValue.FromInteger(state, IppTag.Enum)));
+        if (impressions is { } i)
+        {
+            group.Attributes.Add(new IppAttribute("job-impressions", IppTag.Integer, IppValue.FromInteger(i)));
+        }
+
+        if (impressionsCompleted is { } c)
+        {
+            group.Attributes.Add(new IppAttribute("job-impressions-completed", IppTag.Integer, IppValue.FromInteger(c)));
+        }
+
+        if (sheets is { } s)
+        {
+            group.Attributes.Add(new IppAttribute("job-media-sheets", IppTag.Integer, IppValue.FromInteger(s)));
+        }
+
+        if (sheetsCompleted is { } sc)
+        {
+            group.Attributes.Add(new IppAttribute("job-media-sheets-completed", IppTag.Integer, IppValue.FromInteger(sc)));
+        }
+
+        if (reasons is { Length: > 0 })
+        {
+            group.Attributes.Add(new IppAttribute("job-state-reasons", IppTag.Keyword,
+                reasons.Select(r => IppValue.FromString(r, IppTag.Keyword)).ToArray()));
+        }
+
+        group.Attributes.Add(new IppAttribute("job-printer-queue-position", IppTag.Integer, IppValue.FromInteger(id)));
+        group.Attributes.Add(new IppAttribute("time-at-creation", IppTag.Integer, IppValue.FromInteger(1_764_240_000)));
+        return group;
     }
 
     private IppAttributeGroup Printer(params string[] only)

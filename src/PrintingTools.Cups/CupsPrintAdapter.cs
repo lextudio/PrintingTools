@@ -10,11 +10,17 @@ namespace PrintingTools.Cups;
 /// <c>Validate-Job</c> + <c>Print-Job</c> and followed with <c>Get-Job-Attributes</c>. Rendering comes from the
 /// UI layer through <see cref="IPrintRenderService"/>.
 /// </summary>
-public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
+public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter, IPrintJobAdapter
 {
     private const string DiagnosticsCategory = "CupsPrintAdapter";
     private static readonly Core.Geometry.Vector TargetPrintDpi = new(300, 300);
     private static readonly Core.Geometry.Vector TargetPreviewDpi = new(144, 144);
+    private static readonly string[] JobAttributes =
+    {
+        "job-id", "job-name", "job-state", "job-state-reasons", "job-originating-user-name",
+        "job-media-sheets-completed", "job-impressions-completed", "job-impressions", "job-media-sheets",
+        "job-printer-queue-position", "time-at-creation",
+    };
 
     private readonly IppClient _client;
     private readonly IPrintRenderService? _renderService;
@@ -55,6 +61,59 @@ public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
         }
 
         return printers;
+    }
+
+    public async Task<IReadOnlyList<PrintJobInfo>> GetJobsAsync(
+        PrinterId printerId, bool includeCompleted = false, CancellationToken cancellationToken = default)
+    {
+        var printerName = printerId.Value;
+        var request = _client.CreateRequest(IppOperation.GetJobs, _client.GetPrinterUri(printerName));
+        request.Groups[0].Attributes.Add(new IppAttribute(
+            "which-jobs", IppTag.Keyword, IppValue.FromString(includeCompleted ? "all" : "not-completed", IppTag.Keyword)));
+        AddRequestedAttributes(request, JobAttributes);
+        var response = await _client.SendToPrinterAsync(request, printerName, cancellationToken).ConfigureAwait(false);
+
+        var jobs = new List<PrintJobInfo>();
+        foreach (var group in response.AllGroups(IppTag.JobAttributes))
+        {
+            jobs.Add(ToJobInfo(group));
+        }
+
+        return jobs;
+    }
+
+    public async Task<PrintJobInfo?> GetJobAsync(PrinterId printerId, int jobId, CancellationToken cancellationToken = default)
+    {
+        var printerName = printerId.Value;
+        var request = _client.CreateRequest(IppOperation.GetJobAttributes, _client.GetPrinterUri(printerName));
+        request.Groups[0].Attributes.Add(new IppAttribute("job-id", IppTag.Integer, IppValue.FromInteger(jobId)));
+        AddRequestedAttributes(request, JobAttributes);
+        IppMessage response;
+        try
+        {
+            response = await _client.SendToPrinterAsync(request, printerName, cancellationToken).ConfigureAwait(false);
+        }
+        catch (IppException ex) when (ex.Status is 0x0406 or 0x0407)
+        {
+            // client-error-not-found / client-error-gone: the job was purged, which the contract reports as null.
+            return null;
+        }
+
+        var group = response.Group(IppTag.JobAttributes)
+                    ?? throw new IppException(0, $"CUPS returned no job attributes for job {jobId} on '{printerName}'.");
+        return ToJobInfo(group);
+    }
+
+    public async Task CancelJobAsync(PrinterId printerId, int jobId, CancellationToken cancellationToken = default)
+    {
+        var printerName = printerId.Value;
+        var request = _client.CreateRequest(IppOperation.CancelJob, _client.GetPrinterUri(printerName));
+        request.Groups[0].Attributes.Add(new IppAttribute("job-id", IppTag.Integer, IppValue.FromInteger(jobId)));
+        // CUPS checks that the requesting user owns the job; Print-Job set the same name.
+        request.Groups[0].Attributes.Add(new IppAttribute("requesting-user-name", IppTag.NameWithoutLanguage,
+            IppValue.FromString(Environment.UserName, IppTag.NameWithoutLanguage)));
+        // SendAsync throws IppException for a non-success status, so a refused cancel surfaces there.
+        await _client.SendToPrinterAsync(request, printerName, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<PrintCapabilities> GetCapabilitiesAsync(PrinterId printerId, PrintTicketModel? baseTicket = null, CancellationToken cancellationToken = default)
@@ -336,6 +395,51 @@ public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
             IppValue.FromString(Environment.UserName, IppTag.NameWithoutLanguage)));
         request.Groups[0].Attributes.Add(new IppAttribute("job-name", IppTag.NameWithoutLanguage, IppValue.FromString(jobName, IppTag.NameWithoutLanguage)));
         request.Groups[0].Attributes.Add(new IppAttribute("document-format", IppTag.MimeMediaType, IppValue.FromString(documentFormat, IppTag.MimeMediaType)));
+    }
+
+    private static PrintJobInfo ToJobInfo(IppAttributeGroup group)
+    {
+        var id = group.GetInt32("job-id") ?? 0;
+        var name = group.GetString("job-name") ?? $"Job {id}";
+        var state = group.GetInt32("job-state") switch
+        {
+            3 => PrintJobState.Pending,
+            4 => PrintJobState.PendingHeld,
+            5 => PrintJobState.Processing,
+            6 => PrintJobState.Stopped,
+            7 => PrintJobState.Canceled,
+            8 => PrintJobState.Aborted,
+            9 => PrintJobState.Completed,
+            _ => PrintJobState.Unknown,
+        };
+
+        // Impressions are pages and sheets are physical sheets, so a duplex job's two counts differ. Use one pair for both
+        // values: impressions when either is reported, otherwise sheets.
+        var totalImpressions = group.GetInt32("job-impressions");
+        var completedImpressions = group.GetInt32("job-impressions-completed");
+        var totalSheets = group.GetInt32("job-media-sheets");
+        var completedSheets = group.GetInt32("job-media-sheets-completed");
+        // A pair is usable only when both values are present: a lone completed count would otherwise report "0 of 7 pages"
+        // (or "0 of 3 sheets"). Prefer the complete impressions pair, then the complete sheets pair, otherwise report unknown.
+        var (totalPages, pagesPrinted) =
+            totalImpressions is not null && completedImpressions is not null ? (totalImpressions.Value, completedImpressions.Value) :
+            totalSheets is not null && completedSheets is not null ? (totalSheets.Value, completedSheets.Value) :
+            (0, 0);
+        var created = group.GetInt32("time-at-creation");
+        var submittedAt = created is { } seconds ? DateTimeOffset.FromUnixTimeSeconds(seconds) : (DateTimeOffset?)null;
+        var position = group.GetInt32("job-printer-queue-position") ?? 0;
+        var reasons = group.GetStrings("job-state-reasons").ToArray();
+
+        return new PrintJobInfo(
+            id,
+            name,
+            state,
+            group.GetString("job-originating-user-name"),
+            pagesPrinted,
+            totalPages,
+            position,
+            submittedAt,
+            reasons.Length == 0 ? null : string.Join(", ", reasons));
     }
 }
 
