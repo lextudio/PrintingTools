@@ -1,0 +1,313 @@
+using PrintingTools.Core;
+using PrintingTools.Core.Geometry;
+using PrintingTools.Core.Rendering;
+using PrintingTools.Cups.Ipp;
+using Xunit;
+
+namespace PrintingTools.Cups.Tests;
+
+internal sealed class StubContent : IPrintContent
+{
+    public Rect Bounds => new(0, 0, 200, 100);
+
+    public PrintLayoutHints? LayoutHints => null;
+}
+
+internal sealed class PdfRenderService : IPrintRenderService
+{
+    public static readonly byte[] Pdf = System.Text.Encoding.ASCII.GetBytes("%PDF-1.7 fake");
+
+    public bool CanRender(IPrintContent content) => content is StubContent or BlankPageContent;
+
+    public IReadOnlyList<PrintPreviewImage> RenderBitmaps(IReadOnlyList<PrintPage> pages, Vector targetDpi, CancellationToken cancellationToken = default) =>
+        pages.Select(p => new PrintPreviewImage(p.Metrics!.PagePixelSize, new byte[p.Metrics.PagePixelSize.Width * p.Metrics.PagePixelSize.Height * 4])).ToList();
+
+    public byte[] CreateXps(IReadOnlyList<PrintPage> pages, CancellationToken cancellationToken = default) => Array.Empty<byte>();
+
+    public byte[] CreatePdf(IReadOnlyList<PrintPage> pages, CancellationToken cancellationToken = default) => Pdf;
+}
+
+public class CupsAdapterTests
+{
+    private static PrintRequest Request() => new(PrintDocument.FromContent(new StubContent())) { Description = "Quarterly report" };
+
+    private static CupsPrintAdapter Adapter(FakeCupsServer server, IPrintRenderService? render = null, TimeSpan? jobTimeout = null) =>
+        new(new IppClient(server.Endpoint), render, jobPollInterval: TimeSpan.FromMilliseconds(20), jobTimeout: jobTimeout);
+
+    private static Task<PrintJobEventKind> NextTerminal(PrintSession session)
+    {
+        var tcs = new TaskCompletionSource<PrintJobEventKind>();
+        session.JobStatusChanged += (_, e) =>
+        {
+            if (e.Kind is PrintJobEventKind.Completed or PrintJobEventKind.Failed or PrintJobEventKind.Cancelled)
+            {
+                tcs.TrySetResult(e.Kind);
+            }
+        };
+        return tcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task ListsQueuesAndMarksTheServerDefault()
+    {
+        using var server = new FakeCupsServer();
+        var printers = await Adapter(server).GetPrintersAsync();
+
+        var printer = Assert.Single(printers);
+        Assert.Equal("office", printer.Id.Value);
+        Assert.Equal("Office Laser", printer.Name);
+        Assert.True(printer.IsDefault);
+        Assert.True(printer.IsLocal);
+        Assert.Equal(new ushort[] { 0x4001, 0x4002 }, server.Operations());
+    }
+
+    [Fact]
+    public async Task CapabilitiesComeFromGetPrinterAttributesForThatQueue()
+    {
+        using var server = new FakeCupsServer();
+        var capabilities = await Adapter(server).GetCapabilitiesAsync("office");
+
+        Assert.Equal(new[] { "Letter", "A4" }, capabilities.PageMediaSizes.Select(m => m.Size.Name));
+        Assert.Equal(DuplexingSupport.LongEdge, capabilities.Duplexing);
+        var request = Assert.Single(server.Requests);
+        Assert.Equal("/printers/office", request.Path);
+        Assert.Equal("ipp://127.0.0.1:" + server.Endpoint.Port + "/printers/office",
+            request.Message.Group(IppTag.OperationAttributes)!.GetString("printer-uri"));
+    }
+
+    [Fact]
+    public async Task ServerErrorsSurfaceAsIppExceptionsWithTheStatusCode()
+    {
+        using var server = new FakeCupsServer();
+        var ex = await Assert.ThrowsAsync<IppException>(() => Adapter(server).GetCapabilitiesAsync("missing"));
+        Assert.Equal(0x0406, ex.Status);
+    }
+
+    [Fact]
+    public async Task SessionSelectsTheDefaultQueueAndSurvivesAnUnreachableServer()
+    {
+        using var server = new FakeCupsServer();
+        var session = await Adapter(server).CreateSessionAsync(Request());
+        Assert.Equal("office", session.Printer!.Id.Value);
+
+        // Nothing listens on this port: the session is still usable for preview and PDF export.
+        var dead = new CupsPrintAdapter(new IppClient(new Uri("http://127.0.0.1:1/")), null);
+        var offlineSession = await dead.CreateSessionAsync(Request());
+        Assert.Null(offlineSession.Printer);
+    }
+
+    [Fact]
+    public async Task PrintValidatesThenSubmitsAPdfWithTheTicketAndReportsCompletion()
+    {
+        using var server = new FakeCupsServer();
+        var adapter = Adapter(server, new PdfRenderService());
+        var request = Request();
+        request.Ticket = new PrintTicketModel(CommonPageMediaSizes.A4) { Copies = 2, Duplex = DuplexingMode.TwoSidedLongEdge, ColorMode = ColorMode.Monochrome };
+        var session = await adapter.CreateSessionAsync(request);
+
+        var events = new List<PrintJobEventKind>();
+        var completed = new TaskCompletionSource();
+        session.JobStatusChanged += (_, e) =>
+        {
+            lock (events)
+            {
+                events.Add(e.Kind);
+            }
+
+            if (e.Kind == PrintJobEventKind.Completed)
+            {
+                completed.TrySetResult();
+            }
+        };
+
+        await adapter.PrintAsync(session);
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var ops = server.Operations();
+        // Default + printer list (session creation), capabilities, validate, print, then polling until completed.
+        Assert.Equal(new ushort[] { 0x4001, 0x4002, 0x000B, 0x0004, 0x0002 }, ops.Take(5));
+        Assert.All(ops.Skip(5), op => Assert.Equal(0x0009, op));
+        Assert.True(ops.Count >= 7);
+
+        var print = server.Requests.Single(r => r.Operation == 0x0002);
+        Assert.Equal(PdfRenderService.Pdf, print.Message.Document);
+        var op = print.Message.Group(IppTag.OperationAttributes)!;
+        Assert.Equal("application/pdf", op.GetString("document-format"));
+        Assert.Equal("Quarterly report", op.GetString("job-name"));
+        var job = print.Message.Group(IppTag.JobAttributes)!;
+        Assert.Equal(2, job.GetInt32("copies"));
+        Assert.Equal("two-sided-long-edge", job.GetString("sides"));
+        Assert.Equal("monochrome", job.GetString("print-color-mode"));
+        Assert.Equal("iso_a4_210x297mm", job.GetString("media"));
+        Assert.Equal(new[] { PrintJobEventKind.Started, PrintJobEventKind.Completed }, events);
+    }
+
+    [Theory]
+    [InlineData(7, PrintJobEventKind.Cancelled)]
+    [InlineData(8, PrintJobEventKind.Failed)]
+    [InlineData(5, PrintJobEventKind.Failed)] // never leaves "processing": the timeout reports failure
+    public async Task MonitorReportsTerminalStatesAndGivesUpOnStuckJobs(int finalState, PrintJobEventKind expected)
+    {
+        using var server = new FakeCupsServer(jobState: finalState);
+        var adapter = Adapter(server, new PdfRenderService(), jobTimeout: TimeSpan.FromMilliseconds(300));
+        var session = await adapter.CreateSessionAsync(Request());
+        var terminal = NextTerminal(session);
+
+        await adapter.PrintAsync(session);
+
+        Assert.Equal(expected, await terminal);
+    }
+
+    [Fact]
+    public async Task ValidateJobRejectionRaisesFailedAndThrows()
+    {
+        using var server = new FakeCupsServer(failOperation: 0x0004);
+        var adapter = Adapter(server, new PdfRenderService());
+        var session = await adapter.CreateSessionAsync(Request());
+        var failed = new TaskCompletionSource<PrintJobEventKind>();
+        session.JobStatusChanged += (_, e) => failed.TrySetResult(e.Kind);
+
+        await Assert.ThrowsAsync<IppException>(() => adapter.PrintAsync(session));
+
+        Assert.Equal(PrintJobEventKind.Failed, await failed.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.DoesNotContain((ushort)0x0002, server.Operations());
+    }
+
+    [Fact]
+    public async Task TransportFailureDuringSubmissionRaisesFailed()
+    {
+        var server = new FakeCupsServer();
+        var adapter = Adapter(server, new PdfRenderService());
+        var session = await adapter.CreateSessionAsync(Request());
+        var failed = new TaskCompletionSource<PrintJobEventKind>();
+        session.JobStatusChanged += (_, e) => failed.TrySetResult(e.Kind);
+        server.Dispose(); // the queue disappears between session creation and submission
+
+        await Assert.ThrowsAnyAsync<Exception>(() => adapter.PrintAsync(session));
+
+        Assert.Equal(PrintJobEventKind.Failed, await failed.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task ServerTimeoutDuringSubmissionRaisesFailed()
+    {
+        using var server = new FakeCupsServer(hangOperation: 0x0004);
+        using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(300) };
+        var adapter = new CupsPrintAdapter(new IppClient(server.Endpoint, http), new PdfRenderService(), jobPollInterval: TimeSpan.FromMilliseconds(20));
+        var session = await adapter.CreateSessionAsync(Request());
+        var failed = new TaskCompletionSource<PrintJobEventKind>();
+        session.JobStatusChanged += (_, e) => failed.TrySetResult(e.Kind);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => adapter.PrintAsync(session));
+
+        Assert.Equal(PrintJobEventKind.Failed, await failed.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task MonitoringSurvivesTheCallerTokenBeingCancelledAfterSubmission()
+    {
+        using var server = new FakeCupsServer();
+        var adapter = Adapter(server, new PdfRenderService());
+        var session = await adapter.CreateSessionAsync(Request());
+        var terminal = NextTerminal(session);
+        using var cts = new CancellationTokenSource();
+
+        await adapter.PrintAsync(session, cts.Token);
+        cts.Cancel();
+
+        Assert.Equal(PrintJobEventKind.Completed, await terminal);
+    }
+
+    [Fact]
+    public async Task UnsupportedValidateAttributesBecomeTicketWarningsNotFailures()
+    {
+        using var server = new FakeCupsServer(unsupportedAttributeOnValidate: 1);
+        var adapter = Adapter(server, new PdfRenderService());
+        var session = await adapter.CreateSessionAsync(Request());
+
+        await adapter.PrintAsync(session);
+
+        Assert.Contains(session.Ticket.Warnings, w => w.Code == "IppUnsupportedAttribute" && w.Message.Contains("sides"));
+        Assert.Contains(0x0002, server.Operations().Select(o => (int)o)); // the job was still submitted
+    }
+
+    [Fact]
+    public async Task QueuesThatDoNotAcceptPdfAreRefusedBeforeAnythingIsSent()
+    {
+        using var server = new FakeCupsServer(documentFormats: new[] { "application/vnd.cups-raster" });
+        var adapter = Adapter(server, new PdfRenderService());
+        var session = await adapter.CreateSessionAsync(Request());
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => adapter.PrintAsync(session));
+
+        Assert.Contains("application/pdf", ex.Message);
+        Assert.DoesNotContain((ushort)0x0002, server.Operations());
+        Assert.DoesNotContain((ushort)0x0004, server.Operations());
+    }
+
+    [Fact]
+    public async Task PrintingWithoutARenderServiceFailsBeforeAnyJobRequest()
+    {
+        using var server = new FakeCupsServer();
+        var adapter = Adapter(server);
+        var session = await adapter.CreateSessionAsync(Request());
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => adapter.PrintAsync(session));
+
+        Assert.Contains("IPrintRenderService", ex.Message);
+        Assert.DoesNotContain((ushort)0x0002, server.Operations());
+    }
+
+    [Fact]
+    public async Task PdfOutputPathExportsWithoutContactingTheQueue()
+    {
+        using var server = new FakeCupsServer();
+        var adapter = Adapter(server, new PdfRenderService());
+        var session = await adapter.CreateSessionAsync(Request());
+        var directory = Path.Combine(Path.GetTempPath(), "pt-cups-" + Guid.NewGuid().ToString("N"));
+        session.Options.PdfOutputPath = Path.Combine(directory, "sub", "out.pdf");
+        session.Options.ShowPrintDialog = false;
+        var before = server.Operations().Count;
+        try
+        {
+            await adapter.PrintAsync(session);
+
+            Assert.Equal(PdfRenderService.Pdf, await File.ReadAllBytesAsync(session.Options.PdfOutputPath));
+            Assert.Equal(before, server.Operations().Count);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void FactoryIsSupportedOnlyOnCupsPlatforms()
+    {
+        var factory = new CupsPrintAdapterFactory();
+        Assert.Equal(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD(), factory.IsSupported);
+        Assert.Equal(factory.IsSupported, factory.CreateAdapter() is not null);
+    }
+
+    [Fact]
+    public void EndpointHonoursCupsServerEnvironment()
+    {
+        var saved = Environment.GetEnvironmentVariable("CUPS_SERVER");
+        try
+        {
+            Environment.SetEnvironmentVariable("CUPS_SERVER", "print.example:8631");
+            Assert.Equal("http://print.example:8631/", IppClient.ResolveEndpointFromEnvironment().ToString());
+            Environment.SetEnvironmentVariable("CUPS_SERVER", "print.example");
+            Assert.Equal("http://print.example:631/", IppClient.ResolveEndpointFromEnvironment().ToString());
+            Environment.SetEnvironmentVariable("CUPS_SERVER", "/var/run/cups/cups.sock");
+            Assert.Equal(IppClient.DefaultEndpoint, IppClient.ResolveEndpointFromEnvironment());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CUPS_SERVER", saved);
+        }
+    }
+}

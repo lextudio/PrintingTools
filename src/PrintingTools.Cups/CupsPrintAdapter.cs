@@ -1,0 +1,308 @@
+using PrintingTools.Core;
+using PrintingTools.Core.Rendering;
+using PrintingTools.Cups.Ipp;
+
+namespace PrintingTools.Cups;
+
+/// <summary>
+/// <see cref="IPrintAdapter"/> for Linux and macOS that talks IPP to the local CUPS server. Queues and capabilities
+/// are read with <c>CUPS-Get-Printers</c> / <c>Get-Printer-Attributes</c>; jobs are submitted as PDF with
+/// <c>Validate-Job</c> + <c>Print-Job</c> and followed with <c>Get-Job-Attributes</c>. Rendering comes from the
+/// UI layer through <see cref="IPrintRenderService"/>.
+/// </summary>
+public sealed class CupsPrintAdapter : IPrintAdapter
+{
+    private const string DiagnosticsCategory = "CupsPrintAdapter";
+    private static readonly Core.Geometry.Vector TargetPrintDpi = new(300, 300);
+    private static readonly Core.Geometry.Vector TargetPreviewDpi = new(144, 144);
+
+    private readonly IppClient _client;
+    private readonly IPrintRenderService? _renderService;
+    private readonly TimeSpan _jobPollInterval;
+    private readonly TimeSpan _jobTimeout;
+
+    public CupsPrintAdapter(IppClient? client = null, IPrintRenderService? renderService = null, TimeSpan? jobPollInterval = null, TimeSpan? jobTimeout = null)
+    {
+        _client = client ?? new IppClient();
+        _renderService = renderService;
+        _jobPollInterval = jobPollInterval ?? TimeSpan.FromSeconds(2);
+        _jobTimeout = jobTimeout ?? TimeSpan.FromMinutes(30);
+    }
+
+    internal IPrintRenderService RequireRenderService() =>
+        _renderService ?? throw new InvalidOperationException(
+            "Printing and document export need an IPrintRenderService from the UI layer (for example PrintingTools.Wpf).");
+
+    public async Task<IReadOnlyList<PrinterInfo>> GetPrintersAsync(CancellationToken cancellationToken = default)
+    {
+        var defaultName = await GetDefaultPrinterNameAsync(cancellationToken).ConfigureAwait(false);
+
+        var request = _client.CreateRequest(IppOperation.CupsGetPrinters);
+        AddRequestedAttributes(request, CupsAttributeMapper.PrinterListAttributes);
+        var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+
+        var printers = new List<PrinterInfo>();
+        foreach (var group in response.AllGroups(IppTag.PrinterAttributes))
+        {
+            try
+            {
+                printers.Add(CupsAttributeMapper.ToPrinterInfo(group, defaultName));
+            }
+            catch (FormatException ex)
+            {
+                PrintDiagnostics.Report(DiagnosticsCategory, "Skipped a CUPS queue with unusable attributes.", ex);
+            }
+        }
+
+        return printers;
+    }
+
+    public async Task<PrintCapabilities> GetCapabilitiesAsync(PrinterId printerId, PrintTicketModel? baseTicket = null, CancellationToken cancellationToken = default)
+    {
+        var attributes = await GetPrinterAttributesAsync(printerId.Value, CupsAttributeMapper.CapabilityAttributes, cancellationToken).ConfigureAwait(false);
+        return CupsAttributeMapper.ToCapabilities(attributes);
+    }
+
+    public async Task<PrintSession> CreateSessionAsync(PrintRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var options = request.Options?.Clone() ?? new PrintOptions();
+        var ticket = (request.Ticket ?? PrintTicketModel.CreateDefault()).Clone();
+        var session = new PrintSession(request.Document, options, request.Description, ticket: ticket);
+
+        try
+        {
+            var printers = await GetPrintersAsync(cancellationToken).ConfigureAwait(false);
+            var selected = request.PreferredPrinterId is { } preferred
+                ? printers.FirstOrDefault(p => p.Id == preferred)
+                : null;
+            selected ??= printers.FirstOrDefault(p => p.IsDefault) ?? printers.FirstOrDefault();
+            if (selected is not null)
+            {
+                session.AssignPrinter(selected);
+            }
+        }
+        catch (Exception ex) when (ex is IppException or HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            // No CUPS (or it is unreachable): the session is still usable for preview and PDF export.
+            PrintDiagnostics.Report(DiagnosticsCategory, "Could not reach CUPS while creating the session; continuing without a printer.", ex);
+        }
+
+        return session;
+    }
+
+    public Task<PrintPreviewModel> CreatePreviewAsync(PrintSession session, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+
+        var renderService = RequireRenderService();
+        var preview = PrintPreviewModel.Create(
+            session,
+            TargetPreviewDpi,
+            includeBitmaps: true,
+            includeVectorDocument: session.Options.UseVectorRenderer,
+            renderService: renderService,
+            cancellationToken: cancellationToken);
+
+        return Task.FromResult(preview);
+    }
+
+    public async Task PrintAsync(PrintSession session, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+
+        var options = session.Options;
+        var pages = PrintRenderPipeline.CollectPages(session, TargetPrintDpi, cancellationToken);
+        if (pages.Count == 0)
+        {
+            PrintDiagnostics.Report(DiagnosticsCategory, "Print session contained no pages.", context: new { session.Description });
+            return;
+        }
+
+        var renderService = RequireRenderService();
+        PrintRenderPipeline.EnsureRenderable(pages, renderService);
+
+        var pdf = renderService.CreatePdf(pages, cancellationToken);
+        if (pdf.Length == 0)
+        {
+            throw new InvalidOperationException("The print render service produced an empty PDF document.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.PdfOutputPath))
+        {
+            var path = Path.GetFullPath(options.PdfOutputPath);
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            await File.WriteAllBytesAsync(path, pdf, cancellationToken).ConfigureAwait(false);
+            if (!options.ShowPrintDialog)
+            {
+                return;
+            }
+        }
+
+        var printerName = options.PrinterName ?? session.Printer?.Id.Value;
+        if (string.IsNullOrWhiteSpace(printerName))
+        {
+            PrintDiagnostics.Report(DiagnosticsCategory, "Printer name is not set; skipping submission.", context: new { session.Description });
+            return;
+        }
+
+        var jobName = session.Description ?? options.JobName ?? "Print Job";
+        IppMessage response;
+        try
+        {
+            var attributes = await GetPrinterAttributesAsync(printerName, CupsAttributeMapper.CapabilityAttributes, cancellationToken).ConfigureAwait(false);
+            if (!CupsAttributeMapper.AcceptsPdf(attributes))
+            {
+                throw new InvalidOperationException($"The queue '{printerName}' does not accept application/pdf, so this adapter cannot print to it.");
+            }
+
+            var capabilities = CupsAttributeMapper.ToCapabilities(attributes);
+            var jobAttributes = CupsAttributeMapper.ToJobAttributes(session.Ticket.MergeWithCapabilities(capabilities), capabilities);
+
+            var printerUri = _client.GetPrinterUri(printerName);
+            await ValidateJobAsync(printerName, printerUri, jobName, jobAttributes, session, cancellationToken).ConfigureAwait(false);
+
+            var submit = _client.CreateRequest(IppOperation.PrintJob, printerUri);
+            AddJobOperationAttributes(submit, jobName, "application/pdf");
+            submit.Groups.Add(jobAttributes);
+            submit.Document = pdf;
+            response = await _client.SendToPrinterAsync(submit, printerName, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IppException or HttpRequestException)
+        {
+            session.NotifyJobEvent(PrintJobEventKind.Failed, $"Failed to submit print job '{jobName}' to '{printerName}': {ex.Message}", ex);
+            throw;
+        }
+
+        var jobId = response.Group(IppTag.JobAttributes)?.GetInt32("job-id") ?? 0;
+        session.NotifyJobEvent(PrintJobEventKind.Started, $"Submitted job '{jobName}' to '{printerName}' (job {jobId}).");
+        if (jobId > 0)
+        {
+            // Detached on purpose: the caller's token governs submission only; monitoring ends on a terminal state or the job timeout.
+            _ = MonitorJobAsync(session, printerName, jobId, jobName, CancellationToken.None);
+        }
+    }
+
+    private async Task ValidateJobAsync(
+        string printerName, string printerUri, string jobName, IppAttributeGroup jobAttributes, PrintSession session, CancellationToken cancellationToken)
+    {
+        var validate = _client.CreateRequest(IppOperation.ValidateJob, printerUri);
+        AddJobOperationAttributes(validate, jobName, "application/pdf");
+        validate.Groups.Add(jobAttributes);
+
+        var response = await _client.SendToPrinterAsync(validate, printerName, cancellationToken).ConfigureAwait(false);
+        foreach (var unsupported in response.AllGroups(IppTag.UnsupportedAttributes).SelectMany(g => g.Attributes))
+        {
+            // CUPS substitutes or ignores these; surface them as ticket warnings rather than failing the job.
+            session.Ticket.AddWarning("IppUnsupportedAttribute", $"The queue does not support {unsupported.Name}={unsupported.First}.");
+        }
+    }
+
+    private async Task MonitorJobAsync(PrintSession session, string printerName, int jobId, string jobName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var deadline = DateTime.UtcNow + _jobTimeout;
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                if (DateTime.UtcNow >= deadline)
+                {
+                    session.NotifyJobEvent(PrintJobEventKind.Failed, $"Gave up waiting for job '{jobName}' on '{printerName}' after {_jobTimeout.TotalMinutes:0.#} minutes.");
+                    return;
+                }
+
+                await Task.Delay(_jobPollInterval, cancellationToken).ConfigureAwait(false);
+
+                var request = _client.CreateRequest(IppOperation.GetJobAttributes, _client.GetPrinterUri(printerName));
+                request.Groups[0].Attributes.Add(new IppAttribute("job-id", IppTag.Integer, IppValue.FromInteger(jobId)));
+                AddRequestedAttributes(request, new[] { "job-state", "job-state-reasons", "job-state-message" });
+                var response = await _client.SendToPrinterAsync(request, printerName, cancellationToken).ConfigureAwait(false);
+
+                var state = response.Group(IppTag.JobAttributes)?.GetInt32("job-state");
+                switch (state)
+                {
+                    case 9: // completed
+                        session.NotifyJobEvent(PrintJobEventKind.Completed, $"Job '{jobName}' completed on '{printerName}'.");
+                        return;
+                    case 7: // canceled
+                        session.NotifyJobEvent(PrintJobEventKind.Cancelled, $"Job '{jobName}' was cancelled on '{printerName}'.");
+                        return;
+                    case 8: // aborted
+                        session.NotifyJobEvent(PrintJobEventKind.Failed, $"Job '{jobName}' was aborted on '{printerName}'.");
+                        return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The caller stopped waiting; the job itself keeps going in CUPS.
+        }
+        catch (Exception ex) when (ex is IppException or HttpRequestException)
+        {
+            session.NotifyJobEvent(PrintJobEventKind.Failed, $"Lost track of job '{jobName}' on '{printerName}': {ex.Message}", ex);
+        }
+    }
+
+    private async Task<string?> GetDefaultPrinterNameAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var request = _client.CreateRequest(IppOperation.CupsGetDefault);
+            AddRequestedAttributes(request, new[] { "printer-name" });
+            var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            return response.Group(IppTag.PrinterAttributes)?.GetString("printer-name");
+        }
+        catch (IppException)
+        {
+            return null; // no default destination configured
+        }
+    }
+
+    private async Task<IppAttributeGroup> GetPrinterAttributesAsync(string printerName, string[] requested, CancellationToken cancellationToken)
+    {
+        var request = _client.CreateRequest(IppOperation.GetPrinterAttributes, _client.GetPrinterUri(printerName));
+        AddRequestedAttributes(request, requested);
+        var response = await _client.SendToPrinterAsync(request, printerName, cancellationToken).ConfigureAwait(false);
+        return response.Group(IppTag.PrinterAttributes)
+               ?? throw new IppException(0, $"CUPS returned no printer attributes for '{printerName}'.");
+    }
+
+    private static void AddRequestedAttributes(IppMessage request, IEnumerable<string> names)
+    {
+        var values = names.Select(n => IppValue.FromString(n, IppTag.Keyword)).ToArray();
+        request.Groups[0].Attributes.Add(new IppAttribute("requested-attributes", IppTag.Keyword, values));
+    }
+
+    private static void AddJobOperationAttributes(IppMessage request, string jobName, string documentFormat)
+    {
+        request.Groups[0].Attributes.Add(new IppAttribute("requesting-user-name", IppTag.NameWithoutLanguage,
+            IppValue.FromString(Environment.UserName, IppTag.NameWithoutLanguage)));
+        request.Groups[0].Attributes.Add(new IppAttribute("job-name", IppTag.NameWithoutLanguage, IppValue.FromString(jobName, IppTag.NameWithoutLanguage)));
+        request.Groups[0].Attributes.Add(new IppAttribute("document-format", IppTag.MimeMediaType, IppValue.FromString(documentFormat, IppTag.MimeMediaType)));
+    }
+}
+
+/// <summary>Creates the CUPS/IPP adapter on the platforms that ship CUPS (Linux and macOS).</summary>
+public sealed class CupsPrintAdapterFactory
+{
+    private readonly IPrintRenderService? _renderService;
+    private readonly IppClient? _client;
+
+    public CupsPrintAdapterFactory(IPrintRenderService? renderService = null, IppClient? client = null)
+    {
+        _renderService = renderService;
+        _client = client;
+    }
+
+    public bool IsSupported => OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD();
+
+    public IPrintAdapter? CreateAdapter() =>
+        IsSupported ? new CupsPrintAdapter(_client, _renderService) : null;
+}
