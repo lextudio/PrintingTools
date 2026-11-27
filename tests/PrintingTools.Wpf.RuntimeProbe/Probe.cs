@@ -135,6 +135,150 @@ public static class Probe
         return Flatten(expected).Concat(BrushTransforms(page)).ToArray();
     }
 
+    // ---- LibreWPF's managed System.Printing: capabilities, default ticket, merge and validate ------------------------
+
+    private sealed class FakePrintAdapter : IPrintAdapter
+    {
+        public bool WithoutSizes { get; init; }
+
+        /// <summary>The page size the adapter last received in a ticket model, by name ("-" when none was passed).</summary>
+        public static string LastRequestedSize { get; private set; } = "-";
+
+        public static readonly PrintingTools.Core.PrintCapabilities NoSizes = new(
+            Array.Empty<PageMediaSizeInfo>(),
+            new[] { PrintingTools.Core.PageOrientation.Portrait },
+            DuplexingSupport.None,
+            new[] { ColorMode.Color },
+            new[] { 1 });
+
+        public static readonly PrintingTools.Core.PrintCapabilities Capabilities = new(
+            new[]
+            {
+                new PageMediaSizeInfo(CommonPageMediaSizes.A4, isDefault: true),
+                new PageMediaSizeInfo(CommonPageMediaSizes.Letter),
+                new PageMediaSizeInfo(new PageMediaSize("A5", 420d, 595d)), // a keyword size outside Core's default list
+            },
+            new[] { PrintingTools.Core.PageOrientation.Portrait, PrintingTools.Core.PageOrientation.Landscape },
+            DuplexingSupport.LongEdge,
+            new[] { ColorMode.Color, ColorMode.Monochrome },
+            new[] { 1, 2, 3, 4, 5 });
+
+        public Task<IReadOnlyList<PrinterInfo>> GetPrintersAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<PrinterInfo>>(new[] { new PrinterInfo(new PrinterId("office"), "Office Laser", isDefault: true) });
+
+        public Task<PrintingTools.Core.PrintCapabilities> GetCapabilitiesAsync(PrinterId printerId, PrintTicketModel? baseTicket = null, CancellationToken cancellationToken = default)
+        {
+            LastRequestedSize = baseTicket?.PageMediaSize.Name ?? "-";
+            return Task.FromResult(WithoutSizes ? NoSizes : Capabilities);
+        }
+
+        public Task<PrintSession> CreateSessionAsync(PrintRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task PrintAsync(PrintSession session, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<PrintPreviewModel> CreatePreviewAsync(PrintSession session, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private static System.Printing.PrintQueue FakeQueue(bool withoutSizes = false)
+    {
+        typeof(System.Printing.LocalPrintServer).Assembly.GetType("System.Printing.PrintBackend", throwOnError: true)!
+            .GetMethod("Use", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .Invoke(null, new object?[] { new FakePrintAdapter { WithoutSizes = withoutSizes } });
+        return new System.Printing.LocalPrintServer().DefaultPrintQueue;
+    }
+
+    /// <summary>"sizes;orientations;duplexing;colors;maxCopies" read back through the public PrintCapabilities API.</summary>
+    public static string QueueCapabilities()
+    {
+        var c = FakeQueue().GetPrintCapabilities();
+        return string.Join(";",
+            string.Join(",", c.PageMediaSizeCapability.Select(m => m.PageMediaSizeName)),
+            string.Join(",", c.PageOrientationCapability),
+            string.Join(",", c.DuplexingCapability),
+            string.Join(",", c.OutputColorCapability),
+            c.MaxCopyCount);
+    }
+
+    /// <summary>"media;orientation;duplex;color;copies" of the queue's default ticket.</summary>
+    public static string QueueDefaultTicket()
+    {
+        var t = FakeQueue().DefaultPrintTicket;
+        return $"{t.PageMediaSize!.PageMediaSizeName};{t.PageOrientation};{t.Duplexing};{t.OutputColor};{t.CopyCount}";
+    }
+
+    /// <summary>
+    /// Merging a delta that asks for what the queue cannot do (short-edge duplex, 9 copies) resolves those to supported values and
+    /// reports a conflict; a supported delta merges cleanly. "conflict|media;orientation;duplex;color;copies" per case.
+    /// </summary>
+    public static string QueueMergeAndValidate()
+    {
+        var queue = FakeQueue();
+        string Describe(System.Printing.ValidationResult r)
+        {
+            var t = r.ValidatedPrintTicket;
+            return $"{r.ConflictStatus}|{t.PageMediaSize!.PageMediaSizeName};{t.PageOrientation};{t.Duplexing};{t.OutputColor};{t.CopyCount}";
+        }
+
+        var baseTicket = queue.DefaultPrintTicket;
+        var unsupported = new System.Printing.PrintTicket
+        {
+            Duplexing = System.Printing.Duplexing.TwoSidedShortEdge,
+            CopyCount = 9,
+            OutputColor = System.Printing.OutputColor.Monochrome,
+        };
+        var supported = new System.Printing.PrintTicket
+        {
+            Duplexing = System.Printing.Duplexing.TwoSidedLongEdge,
+            CopyCount = 3,
+            PageOrientation = System.Printing.PageOrientation.Landscape,
+            PageMediaSize = new System.Printing.PageMediaSize(System.Printing.PageMediaSizeName.NorthAmericaLetter),
+        };
+        var custom = new System.Printing.PrintTicket { PageMediaSize = new System.Printing.PageMediaSize(500, 700) }; // not a size the queue has
+        var a5 = new System.Printing.PrintTicket { PageMediaSize = new System.Printing.PageMediaSize(System.Printing.PageMediaSizeName.ISOA5) };
+        var a3 = new System.Printing.PrintTicket { PageMediaSize = new System.Printing.PageMediaSize(System.Printing.PageMediaSizeName.ISOA3) }; // named only, not on this queue
+        return string.Join(";",
+            Describe(queue.MergeAndValidatePrintTicket(baseTicket, unsupported)),
+            Describe(queue.MergeAndValidatePrintTicket(baseTicket, supported)),
+            Describe(queue.MergeAndValidatePrintTicket(null!, supported)), // a null base ticket means the queue's defaults
+            Describe(queue.MergeAndValidatePrintTicket(baseTicket, custom)),
+            Describe(queue.MergeAndValidatePrintTicket(baseTicket, a5)),
+            Describe(queue.MergeAndValidatePrintTicket(baseTicket, a3)));
+    }
+
+    /// <summary>
+    /// A queue that reports no page sizes: its default ticket and a validated ticket carry no page size (nothing validated one),
+    /// and a null delta ticket is an error ("defaultHasSize;validatedHasSize;nullDelta").
+    /// </summary>
+    public static string QueueWithoutPageSizes()
+    {
+        var queue = FakeQueue(withoutSizes: true);
+        var defaultHasSize = queue.DefaultPrintTicket.PageMediaSize is not null;
+        var validated = queue.MergeAndValidatePrintTicket(queue.DefaultPrintTicket, new System.Printing.PrintTicket { CopyCount = 1 });
+        var nullDelta = Kind(() => queue.MergeAndValidatePrintTicket(queue.DefaultPrintTicket, null!));
+        return $"{defaultHasSize};{validated.ValidatedPrintTicket.PageMediaSize is not null};{nullDelta}";
+    }
+
+    /// <summary>
+    /// A ticket that names a size the queue lacks (A3 by name only) must not reach the adapter as a bogus size: the adapter sees
+    /// the queue's default ("A4"), and a ticket with a real size is passed through as that size ("A5").
+    /// </summary>
+    public static string AdapterNeverSeesAPlaceholderSize()
+    {
+        var queue = FakeQueue();
+        queue.GetPrintCapabilities(new System.Printing.PrintTicket { PageMediaSize = new System.Printing.PageMediaSize(System.Printing.PageMediaSizeName.ISOA3) });
+        var unknown = FakePrintAdapter.LastRequestedSize;
+        queue.GetPrintCapabilities(new System.Printing.PrintTicket { PageMediaSize = new System.Printing.PageMediaSize(System.Printing.PageMediaSizeName.ISOA5) });
+        return unknown + "|" + FakePrintAdapter.LastRequestedSize;
+    }
+
+    /// <summary>Capabilities queried with a ticket resolve its A5 size against the queue's own list: the capability set is the queue's.</summary>
+    public static string QueueCapabilitiesWithTicket()
+    {
+        var queue = FakeQueue();
+        var a5 = new System.Printing.PrintTicket { PageMediaSize = new System.Printing.PageMediaSize(System.Printing.PageMediaSizeName.ISOA5) };
+        return string.Join(",", queue.GetPrintCapabilities(a5).PageMediaSizeCapability.Select(m => m.PageMediaSizeName));
+    }
+
     // ---- RenderTargetBitmap (LibreWPF's portable implementation) --------------------------------------------
 
     private static byte[] Pixels(System.Windows.Media.Imaging.BitmapSource bitmap)

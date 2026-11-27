@@ -82,6 +82,41 @@ public class RuntimeTests
     }
 
     [Fact]
+    public void QueueCapabilitiesComeFromTheBackendAsPrintSchema() =>
+        Assert.Equal("ISOA4,ISOA5,NorthAmericaLetter;Landscape,Portrait;OneSided,TwoSidedLongEdge;Color,Monochrome;5",
+            // Orientation and duplex order are the Print Schema collection order, not the backend's.
+            string.Join(";", AlcHost.Call<string>("QueueCapabilities").Split(';').Select(Normalize)));
+
+    private static string Normalize(string part) => string.Join(",", part.Split(',').OrderBy(x => x, StringComparer.Ordinal));
+
+    [Fact]
+    public void QueueDefaultTicketUsesTheQueueDefaults() =>
+        Assert.Equal("ISOA4;Portrait;OneSided;Color;1", AlcHost.Call<string>("QueueDefaultTicket"));
+
+    [Fact]
+    public void MergeAndValidateReplacesUnsupportedSettingsAndReportsTheConflict() =>
+        Assert.Equal(
+            "ConflictResolved|ISOA4;Portrait;OneSided;Monochrome;1;" +
+            "NoConflict|NorthAmericaLetter;Landscape;TwoSidedLongEdge;Color;3;" +
+            "NoConflict|NorthAmericaLetter;Landscape;TwoSidedLongEdge;Color;3;" + // null base ticket = queue defaults
+            "ConflictResolved|ISOA4;Portrait;OneSided;Color;1;" + // 500x700 is not a size of the queue: replaced by the default
+            "NoConflict|ISOA5;Portrait;OneSided;Color;1;" + // a keyword size outside Core's default list
+            "ConflictResolved|ISOA4;Portrait;OneSided;Color;1", // A3 named without dimensions, not a size of this queue
+            AlcHost.Call<string>("QueueMergeAndValidate"));
+
+    [Fact]
+    public void QueuesWithoutPageSizesDoNotInventOneAndNullDeltaIsRejected() =>
+        Assert.Equal("False;False;ArgumentNullException", AlcHost.Call<string>("QueueWithoutPageSizes"));
+
+    [Fact]
+    public void TheAdapterNeverSeesAPlaceholderSize() =>
+        Assert.Equal("A4|A5", AlcHost.Call<string>("AdapterNeverSeesAPlaceholderSize"));
+
+    [Fact]
+    public void CapabilitiesQueriedWithATicketUseTheQueuesOwnSizes() =>
+        Assert.Equal("ISOA4,ISOA5,NorthAmericaLetter", string.Join(",", AlcHost.Call<string>("QueueCapabilitiesWithTicket").Split(',').OrderBy(x => x, StringComparer.Ordinal)));
+
+    [Fact]
     public void RenderTargetBitmapRendersScalesAndClears() =>
         // inside: opaque red (BGRA); outside: transparent; 192 dpi doubles the pixels per logical unit; Clear() empties it.
         Assert.Equal("0,0,255,255|0,0,0,0|0,0,255,255|0,0,0,0", AlcHost.Call<string>("RenderTargetBitmapBasics"));
