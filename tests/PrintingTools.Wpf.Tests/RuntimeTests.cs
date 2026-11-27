@@ -113,6 +113,31 @@ public class RuntimeTests
         Assert.Equal("A4|A5", AlcHost.Call<string>("AdapterNeverSeesAPlaceholderSize"));
 
     [Fact]
+    public void WritingAVisualToAQueueSubmitsAOnePagePdfOnTheQueuesDefaultPage() =>
+        // A4 is 595x842 pt; the second Write on the same writer is refused like for a document destination.
+        Assert.Equal("office|application/pdf|Document;1;595x842;XpsWriterException", AlcHost.Call<string>("QueueWriterVisual"));
+
+    [Fact]
+    public void WritingAFixedDocumentToAQueueKeepsEachPagesOwnSize() =>
+        Assert.Equal("2;150x75,150x75", AlcHost.Call<string>("QueueWriterFixedDocument"));
+
+    [Fact]
+    public void WritingAnUnmeasuredElementToAQueueStillDrawsIt() =>
+        Assert.Equal("255,0,0;255,255,255", AlcHost.Call<string>("QueueWriterLaysOutAnUnmeasuredElement"));
+
+    [Fact]
+    public void AFailedSubmissionDoesNotUseTheWriterUp() =>
+        Assert.Equal("InvalidOperationException/True/none/office|application/pdf|Document,595x842/XpsWriterException", AlcHost.Call<string>("QueueWriterRetryAfterAFailedSubmission"));
+
+    [Fact]
+    public void APageWithoutASizeIsPlacedOnTheQueuesDefaultPage() =>
+        Assert.Equal("595x842", AlcHost.Call<string>("QueueWriterPageWithoutSize"));
+
+    [Fact]
+    public void WritingToAQueueIsRefusedBeforeAnythingIsRenderedOrSent() =>
+        Assert.Equal("PlatformNotSupportedException;PlatformNotSupportedException/True;ArgumentNullException", AlcHost.Call<string>("QueueWriterRefusals"));
+
+    [Fact]
     public void CapabilitiesQueriedWithATicketUseTheQueuesOwnSizes() =>
         Assert.Equal("ISOA4,ISOA5,NorthAmericaLetter", string.Join(",", AlcHost.Call<string>("QueueCapabilitiesWithTicket").Split(',').OrderBy(x => x, StringComparer.Ordinal)));
 

@@ -137,9 +137,36 @@ public static class Probe
 
     // ---- LibreWPF's managed System.Printing: capabilities, default ticket, merge and validate ------------------------
 
-    private sealed class FakePrintAdapter : IPrintAdapter
+    private sealed class FakePrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
     {
         public bool WithoutSizes { get; init; }
+
+        /// <summary>What SubmitDocumentAsync last received: "printerId|format|jobName" and the document bytes.</summary>
+        public static string LastSubmission { get; private set; } = "-";
+
+        public static byte[] LastDocument { get; private set; } = Array.Empty<byte>();
+
+        /// <summary>When set, the next SubmitDocumentAsync throws (a queue error) and the flag clears.</summary>
+        public static bool FailNextSubmission { get; set; }
+
+        public static void ResetSubmission()
+        {
+            LastSubmission = "-";
+            LastDocument = Array.Empty<byte>();
+        }
+
+        public Task<SubmittedDocument> SubmitDocumentAsync(PrinterId printerId, byte[] document, string documentFormat, string jobName, PrintTicketModel? ticket = null, CancellationToken cancellationToken = default)
+        {
+            if (FailNextSubmission)
+            {
+                FailNextSubmission = false;
+                throw new InvalidOperationException("queue error");
+            }
+
+            LastSubmission = $"{printerId.Value}|{documentFormat}|{jobName}";
+            LastDocument = document;
+            return Task.FromResult(new SubmittedDocument(42, Array.Empty<CapabilityWarning>()));
+        }
 
         /// <summary>The page size the adapter last received in a ticket model, by name ("-" when none was passed).</summary>
         public static string LastRequestedSize { get; private set; } = "-";
@@ -179,11 +206,31 @@ public static class Probe
         public Task<PrintPreviewModel> CreatePreviewAsync(PrintSession session, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    private static System.Printing.PrintQueue FakeQueue(bool withoutSizes = false)
+    /// <summary>An adapter that can list a queue but cannot submit documents (the Win32 adapter's position here).</summary>
+    private sealed class PlainAdapter : IPrintAdapter
     {
+        public Task<IReadOnlyList<PrinterInfo>> GetPrintersAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<PrinterInfo>>(new[] { new PrinterInfo(new PrinterId("plain"), "Plain", isDefault: true) });
+
+        public Task<PrintingTools.Core.PrintCapabilities> GetCapabilitiesAsync(PrinterId printerId, PrintTicketModel? baseTicket = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(FakePrintAdapter.Capabilities);
+
+        public Task<PrintSession> CreateSessionAsync(PrintRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task PrintAsync(PrintSession session, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<PrintPreviewModel> CreatePreviewAsync(PrintSession session, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private static System.Printing.PrintQueue FakeQueue(bool withoutSizes = false, IPrintAdapter? adapter = null)
+    {
+        // Every probe starts from a clean slate: the recorded submission is static, and a test that reads it after a silently
+        // skipped submission must not pass on what an earlier test left behind.
+        FakePrintAdapter.ResetSubmission();
+        FakePrintAdapter.FailNextSubmission = false;
         typeof(System.Printing.LocalPrintServer).Assembly.GetType("System.Printing.PrintBackend", throwOnError: true)!
             .GetMethod("Use", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
-            .Invoke(null, new object?[] { new FakePrintAdapter { WithoutSizes = withoutSizes } });
+            .Invoke(null, new object?[] { adapter ?? new FakePrintAdapter { WithoutSizes = withoutSizes } });
         return new System.Printing.LocalPrintServer().DefaultPrintQueue;
     }
 
@@ -277,6 +324,145 @@ public static class Probe
         var queue = FakeQueue();
         var a5 = new System.Printing.PrintTicket { PageMediaSize = new System.Printing.PageMediaSize(System.Printing.PageMediaSizeName.ISOA5) };
         return string.Join(",", queue.GetPrintCapabilities(a5).PageMediaSizeCapability.Select(m => m.PageMediaSizeName));
+    }
+
+    // ---- XpsDocumentWriter to a queue: pages rendered to a PDF and submitted ---------------------------------------
+
+    private static string Pdf(byte[] bytes) => System.Text.Encoding.Latin1.GetString(bytes);
+
+    private static string MediaBoxes(string pdf) =>
+        string.Join(",", System.Text.RegularExpressions.Regex.Matches(pdf, @"/MediaBox \[0 0 ([0-9.]+) ([0-9.]+)\]").Select(m => $"{m.Groups[1].Value}x{m.Groups[2].Value}"));
+
+    private static System.Windows.Documents.FixedDocument TwoPageDocument()
+    {
+        var document = new System.Windows.Documents.FixedDocument();
+        for (var i = 0; i < 2; i++)
+        {
+            var page = new System.Windows.Documents.FixedPage { Width = 200, Height = 100 };
+            page.Children.Add(new System.Windows.Shapes.Rectangle { Width = 50, Height = 50, Fill = Brushes.Red });
+            document.Pages.Add(new System.Windows.Documents.PageContent { Child = page });
+        }
+
+        return document;
+    }
+
+    /// <summary>
+    /// A visual written to a queue becomes a one-page PDF on the queue's default page (A4 = 595x842 pt) submitted as
+    /// "office|application/pdf|Document", and a second Write on the same writer is refused. "submission|pages|mediaBox|second".
+    /// </summary>
+    public static string QueueWriterVisual()
+    {
+        var queue = FakeQueue();
+        var writer = System.Printing.PrintQueue.CreateXpsDocumentWriter(queue);
+        writer.Write(Filled(Colors.Red, 50));
+        var pdf = Pdf(FakePrintAdapter.LastDocument);
+        return string.Join(";", FakePrintAdapter.LastSubmission, pdf.StartsWith("%PDF-1.4") ? System.Text.RegularExpressions.Regex.Match(pdf, "/Count (\\d+)").Groups[1].Value : "notpdf",
+            MediaBoxes(pdf), Kind(() => writer.Write(Filled(Colors.Red, 50))));
+    }
+
+    /// <summary>A two-page FixedDocument keeps its own page size (200x100 DIPs = 150x75 pt) for both pages: "pages;mediaBoxes".</summary>
+    public static string QueueWriterFixedDocument()
+    {
+        var queue = FakeQueue();
+        System.Printing.PrintQueue.CreateXpsDocumentWriter(queue).Write(TwoPageDocument());
+        var pdf = Pdf(FakePrintAdapter.LastDocument);
+        return System.Text.RegularExpressions.Regex.Match(pdf, "/Count (\\d+)").Groups[1].Value + ";" + MediaBoxes(pdf);
+    }
+
+    /// <summary>The "R,G,B" of one pixel of the first (only) page image in a PDF written by RasterPdfWriter.</summary>
+    private static string PdfPixel(byte[] pdf, int x, int y)
+    {
+        var text = System.Text.Encoding.Latin1.GetString(pdf);
+        var width = int.Parse(System.Text.RegularExpressions.Regex.Match(text, @"/Subtype /Image /Width (\d+)").Groups[1].Value);
+        var marker = System.Text.Encoding.Latin1.GetBytes(">>\nstream\n");
+        int Find(byte[] data, byte[] pattern, int from)
+        {
+            for (var i = from; i <= data.Length - pattern.Length; i++)
+            {
+                if (data.AsSpan(i, pattern.Length).SequenceEqual(pattern))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        var content = Find(pdf, marker, 0);
+        var image = Find(pdf, marker, content + 1);
+        var start = image + marker.Length;
+        var end = Find(pdf, System.Text.Encoding.Latin1.GetBytes("\nendstream"), start);
+        using var inflate = new System.IO.Compression.ZLibStream(new MemoryStream(pdf, start, end - start), System.IO.Compression.CompressionMode.Decompress);
+        var rgb = new byte[((y * width) + x) * 3 + 3];
+        inflate.ReadExactly(rgb, 0, rgb.Length);
+        var o = ((y * width) + x) * 3;
+        return $"{rgb[o]},{rgb[o + 1]},{rgb[o + 2]}";
+    }
+
+    /// <summary>
+    /// A red Border that was never measured or arranged (the usual PrintVisual shape) must still draw: its top-left pixel in the
+    /// PDF is red and a pixel far outside it is white. "inside;outside".
+    /// </summary>
+    public static string QueueWriterLaysOutAnUnmeasuredElement()
+    {
+        var queue = FakeQueue();
+        var border = new System.Windows.Controls.Border { Width = 100, Height = 100, Background = Brushes.Red };
+        System.Printing.PrintQueue.CreateXpsDocumentWriter(queue).Write(border);
+        var pdf = FakePrintAdapter.LastDocument;
+        return PdfPixel(pdf, 50, 50) + ";" + PdfPixel(pdf, 1000, 1500);
+    }
+
+    /// <summary>A failed submission does not use the writer up: the retry works ("firstError/secondResult").</summary>
+    public static string QueueWriterRetryAfterAFailedSubmission()
+    {
+        var queue = FakeQueue();
+        FakePrintAdapter.ResetSubmission();
+        FakePrintAdapter.FailNextSubmission = true;
+        var writer = System.Printing.PrintQueue.CreateXpsDocumentWriter(queue);
+        var visual = Filled(Colors.Red, 20);
+        var first = Kind(() => writer.Write(visual));
+        var nothingSentAfterTheFailure = FakePrintAdapter.LastSubmission == "-";
+        var retry = Kind(() => writer.Write(visual));
+        var delivered = FakePrintAdapter.LastSubmission + "," + MediaBoxes(Pdf(FakePrintAdapter.LastDocument)); // the retry really sent one A4 page
+        var third = Kind(() => writer.Write(visual));
+        return $"{first}/{nothingSentAfterTheFailure}/{retry}/{delivered}/{third}";
+    }
+
+    private sealed class EmptySizePaginator : System.Windows.Documents.DocumentPaginator
+    {
+        public override bool IsPageCountValid => true;
+
+        public override int PageCount => 1;
+
+        public override System.Windows.Size PageSize { get => new(0, 0); set { } }
+
+        public override System.Windows.Documents.IDocumentPaginatorSource? Source => null;
+
+        public override System.Windows.Documents.DocumentPage GetPage(int pageNumber) =>
+            new(Filled(Colors.Red, 20), new System.Windows.Size(0, 0), Rect.Empty, Rect.Empty);
+    }
+
+    /// <summary>A page that reports a zero size is placed on the queue's default page, not written as a 0x0 page.</summary>
+    public static string QueueWriterPageWithoutSize()
+    {
+        var queue = FakeQueue();
+        System.Printing.PrintQueue.CreateXpsDocumentWriter(queue).Write(new EmptySizePaginator());
+        return MediaBoxes(Pdf(FakePrintAdapter.LastDocument));
+    }
+
+    /// <summary>"backendWithoutSubmitter;withPrintTicket;nullQueue": refusals happen before anything is rendered or sent.</summary>
+    public static string QueueWriterRefusals()
+    {
+        var plain = System.Printing.PrintQueue.CreateXpsDocumentWriter(FakeQueue(adapter: new PlainAdapter()));
+        var withoutSubmitter = Kind(() => plain.Write(Filled(Colors.Red, 10)));
+
+        FakePrintAdapter.ResetSubmission();
+        var queue = FakeQueue();
+        var ticketWriter = System.Printing.PrintQueue.CreateXpsDocumentWriter(queue);
+        var withTicket = Kind(() => ticketWriter.Write(Filled(Colors.Red, 10), new System.Printing.PrintTicket()));
+        var nothingSent = FakePrintAdapter.LastSubmission == "-";
+
+        return $"{withoutSubmitter};{withTicket}/{nothingSent};{Kind(() => System.Printing.PrintQueue.CreateXpsDocumentWriter((System.Printing.PrintQueue)null!))}";
     }
 
     // ---- RenderTargetBitmap (LibreWPF's portable implementation) --------------------------------------------
