@@ -1,0 +1,11 @@
+# Stops the upward search for .editorconfig files. A host repository that checks this repository out as a
+# submodule (LibreWPF: external/PrintingTools) would otherwise apply its own, much stricter, analyzer severities
+# to these projects.
+root = true
+
+[*.cs]
+indent_style = space
+indent_size = 4
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
