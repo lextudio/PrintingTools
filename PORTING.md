@@ -10,8 +10,8 @@ see `LICENSE`; the original copyright notice stays).
 |---|---|---|
 | `PrintingTools.Core` | none | **Done.** No Avalonia/Skia reference. Geometry (`PrintingTools.Core.Geometry`), `IPrintContent` model (visual-tree content is opaque; N-up sheets, poster tiles and blank pages are data), `IPrintRenderService` for bitmaps/XPS/PDF, pagination, ticket/capability/option models. |
 | `PrintingTools.Windows` | none | **Done (compiles; untested on Windows).** Win32 queue discovery, capability inspection, spool submission and job monitoring are unchanged; the Skia XPS/PDF exporters are gone and the adapter takes an `IPrintRenderService` (`Win32PrintAdapterFactory(renderService)`). No Skia or Avalonia package reference. |
-| CUPS/IPP adapter (Linux + macOS) | none | Pending: replaces `src/PrintingTools.Linux` (shells out to `lp`/`lpoptions`) and `src/PrintingTools.MacOS` (Objective-C++ bridge) with a managed IPP client. |
-| `PrintingTools.Wpf` | WPF | Pending: `IPrintContent` over `Visual`/`DocumentPaginator`, `IPrintRenderService` over XPS, layout hints as attached properties, page setup and preview dialogs. Replaces `PrintingTools.UI` and the Avalonia bootstrapper (removed). It references LibreWPF at project level (`$(LibreWpfRoot)`, i.e. this repo checked out as LibreWPF's `external/PrintingTools`), not through NuGet packages, and the old `exten/wpf` submodule is gone. |
+| `PrintingTools.Cups` (Linux + macOS) | none | **Done (tested against an in-process fake CUPS server and read-only against a real local CUPS).** Managed IPP/1.1 client, no libcups. Submission is `application/pdf` through Validate-Job + Print-Job: a real queue accepted PDF and rejected `application/oxps`. Replaces `src/PrintingTools.Linux` and `src/PrintingTools.MacOS`, which are still in the tree and pending removal. |
+| `PrintingTools.Wpf` | WPF | **Compiles against LibreWPF; not run.** `WpfVisualContent` (`IPrintContent` + `IPrintContentInspector` over a `Visual`), `PrintLayout` attached properties, `WpfRenderService` (`RenderTargetBitmap` bitmaps, XPS through `XpsDocument`, raster PDF through a small built-in writer; vector PDF is future work). Page setup and preview dialogs are not written yet. It references LibreWPF at project level (`LibreWpfRoot`, default: this repo checked out as LibreWPF's `external/PrintingTools`; needs `artifacts/ref` and the `ProGPU.Wpf.Interop` project), not through NuGet packages. It is deliberately not in `PrintingTool.sln` so a plain restore works without LibreWPF. |
 
 ## Removed in this fork
 
@@ -24,3 +24,5 @@ history and on the `upstream` remote.
 - Build with the .NET 10 SDK (`global.json` rolls forward from 10.0.100).
 - `dotnet test tests/PrintingTools.Core.Tests` covers geometry, page metrics, layout hints, N-up and poster
   pagination, and the poster/page transform math.
+
+- `PrintingTools.Wpf` is verified by compiling plus `tests/PrintingTools.Wpf.Tests`, which runs only the WPF-free `RasterPdfWriter` (xref consistency, compositing over white; 4 tests, with `-p:LibreWpfRoot=<LibreWPF checkout>/`). The composer, XPS and bitmap paths have never run: a plain test host on this Mac failed to load LibreWPF's `WindowsBase` 11.0.0.0 next to the shared framework's identical version, so they need the LibreWPF.Sdk host setup. The test project is not in `PrintingTool.sln` for the same reason as the Wpf project.

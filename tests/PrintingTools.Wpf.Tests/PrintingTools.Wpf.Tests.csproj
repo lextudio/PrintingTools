@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Only the WPF-free parts of PrintingTools.Wpf run here (the PDF writer). Anything that touches WPF types needs
+    LibreWPF's runtime assemblies in a LibreWPF.Sdk host: a plain test host fails to load WindowsBase 11.0.0.0
+    next to the shared framework's identical version. The reference assemblies are needed to compile only.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LibreWpfRoot Condition="'$(LibreWpfRoot)' == '' and Exists('$(MSBuildThisFileDirectory)../../../../artifacts/ref')">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', '..', '..'))</LibreWpfRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\PrintingTools.Wpf\PrintingTools.Wpf.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LibreWpfRoot)' != ''">
+    <Reference Include="$(LibreWpfRoot)artifacts/ref/*/Release/net10.0/*.dll" Exclude="$(LibreWpfRoot)artifacts/ref/PresentationUI/**;$(LibreWpfRoot)artifacts/ref/UIAutomation*/**" Private="false" />
+  </ItemGroup>
+
+</Project>

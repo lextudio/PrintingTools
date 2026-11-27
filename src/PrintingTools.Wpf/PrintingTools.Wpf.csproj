@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    WPF layer of PrintingTools. It compiles against LibreWPF's assemblies at project level, never through NuGet
+    packages: LibreWpfRoot is the LibreWPF checkout that hosts this repository as external/PrintingTools (so the
+    default is two levels up), or any checkout whose artifacts/ref holds the built reference assemblies.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <LibreWpfRoot Condition="'$(LibreWpfRoot)' == '' and Exists('$(MSBuildThisFileDirectory)../../../../artifacts/ref')">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', '..', '..'))</LibreWpfRoot>
+    <LibreWpfRefDir>$(LibreWpfRoot)artifacts/ref</LibreWpfRefDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PrintingTools.Core\PrintingTools.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LibreWpfRoot)' != ''">
+    <Reference Include="$(LibreWpfRefDir)/*/Release/net10.0/*.dll" Exclude="$(LibreWpfRefDir)/PresentationUI/**;$(LibreWpfRefDir)/UIAutomation*/**" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LibreWpfRoot)' != ''">
+    <!-- The reference assemblies mention the portable drawing-context interfaces from this project. -->
+    <ProjectReference Include="$(LibreWpfRoot)src/ProGPU.Wpf.Interop/ProGPU.Wpf.Interop.csproj" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PrintingTools.Wpf.Tests" />
+    <PackageReference Include="System.IO.Packaging" />
+  </ItemGroup>
+
+  <Target Name="RequireLibreWpfRoot" BeforeTargets="BeforeBuild" Condition="'$(LibreWpfRoot)' == ''">
+    <Error Text="Set LibreWpfRoot to a LibreWPF checkout with built reference assemblies (artifacts/ref)." />
+  </Target>
+
+</Project>
