@@ -1,8 +1,13 @@
 name: Release
 
+# Fork release: builds, tests, and packs the three packages this fork ships, then attaches them to the GitHub
+# release for the tag. Nothing is published to NuGet: the PrintingTools.* package IDs on nuget.org belong to
+# upstream, so publishing has to be agreed with the upstream owners first.
+
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -10,12 +15,11 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  NUGET_SOURCE: https://api.nuget.org/v3/index.json
 
 jobs:
-  native-macos:
-    name: Native Build (macOS)
-    runs-on: macos-latest
+  release:
+    name: Pack and release
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -25,40 +29,15 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Restore macOS project
-        run: dotnet restore src/PrintingTools.MacOS/PrintingTools.MacOS.csproj
-
-      - name: Build macOS project
-        run: dotnet build src/PrintingTools.MacOS/PrintingTools.MacOS.csproj -c Release --no-restore
-
-      - name: Verify native bridge
+      - name: Resolve version
+        id: version
         run: |
-          test -f src/PrintingTools.MacOS/native/OSX/PrintingToolsMacBridge.dylib
-          file src/PrintingTools.MacOS/native/OSX/PrintingToolsMacBridge.dylib
-          lipo -info src/PrintingTools.MacOS/native/OSX/PrintingToolsMacBridge.dylib
-
-      - name: Upload native bridge
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-macos
-          path: src/PrintingTools.MacOS/native/OSX/PrintingToolsMacBridge.dylib
-          retention-days: 7
-
-  build:
-    name: Build & Test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.1.0-ci.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Restore solution
         run: dotnet restore PrintingTool.sln
@@ -66,212 +45,51 @@ jobs:
       - name: Build solution
         run: dotnet build PrintingTool.sln -c Release --no-restore
 
-      - name: Run tests
-        run: dotnet test tests/PrintingTools.Tests/PrintingTools.Tests.csproj -c Release --no-build --logger "trx;LogFileName=test-results.trx" --results-directory ./test-results
-
-      - name: Upload test results
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: test-results-${{ matrix.os }}
-          path: test-results/
-          retention-days: 7
-
-  harness-linux:
-    name: Harness (Linux)
-    runs-on: ubuntu-latest
-    needs: build
-    env:
-      GTK_USE_PORTAL: "1"
-      GIO_USE_PORTALS: "1"
-      HARNESS_METRICS_PATH: artifacts/linux/metrics.json
-      HARNESS_PLATFORM: Linux
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-
-      - name: Install system dependencies
+      - name: Test
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cups-client libcups2 libgtk-3-0
+          set -euo pipefail
+          for tests in PrintingTools.Core.Tests PrintingTools.Cups.Tests PrintingTools.Windows.Tests; do
+            dotnet test "tests/$tests/$tests.csproj" -c Release --no-build
+          done
 
-      - name: Restore solution
-        run: dotnet restore PrintingTool.sln
-
-      - name: Run Linux sandbox harness
+      - name: Pack packages
         run: |
-          mkdir -p artifacts/linux
-          dotnet run -c Release --project samples/LinuxSandboxHarness/LinuxSandboxHarness.csproj -- --print --output=artifacts/linux/printingtools-linux.pdf --metrics="$HARNESS_METRICS_PATH" --stress=3 | tee artifacts/linux/linux-harness.log
-
-      - name: Validate harness metrics
-        run: dotnet test tests/PrintingTools.Tests/PrintingTools.Tests.csproj -c Release --filter "FullyQualifiedName~HarnessMetricsThresholdTests"
-
-      - name: Upload Linux harness artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux-harness
-          path: artifacts/linux
-          retention-days: 7
-
-  harness-macos:
-    name: Harness (macOS)
-    runs-on: macos-latest
-    needs: build
-    env:
-      PRINTINGTOOLS_MAC_HEADLESS: "1"
-      HARNESS_METRICS_PATH: artifacts/macos/metrics.json
-      HARNESS_PLATFORM: macOS
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-
-      - name: Restore solution
-        run: dotnet restore PrintingTool.sln
-
-      - name: Run macOS sandbox harness
-        run: |
-          mkdir -p artifacts/macos
-          dotnet run -c Release --project samples/MacSandboxHarness/MacSandboxHarness.csproj -- --headless --output=artifacts/macos/printingtools-macos.pdf --metrics="$HARNESS_METRICS_PATH" --stress=3 | tee artifacts/macos/macos-harness.log
-
-      - name: Validate harness metrics
-        run: dotnet test tests/PrintingTools.Tests/PrintingTools.Tests.csproj -c Release --filter "FullyQualifiedName~HarnessMetricsThresholdTests"
-
-      - name: Upload macOS harness artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-harness
-          path: artifacts/macos
-          retention-days: 7
-
-  harness-windows:
-    name: Harness (Windows)
-    runs-on: windows-latest
-    needs: build
-    env:
-      HARNESS_METRICS_PATH: artifacts/windows/metrics.json
-      HARNESS_PLATFORM: Windows
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-
-      - name: Restore solution
-        run: dotnet restore PrintingTool.sln
-
-      - name: Run Windows print harness
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path artifacts/windows | Out-Null
-          dotnet run -c Release --project samples/WindowsPrintHarness/WindowsPrintHarness.csproj -- --output=artifacts/windows/printingtools-windows.pdf --metrics=$env:HARNESS_METRICS_PATH --stress=3 | Tee-Object -FilePath artifacts/windows/windows-harness.log
-
-      - name: Validate harness metrics
-        shell: pwsh
-        run: dotnet test tests/PrintingTools.Tests/PrintingTools.Tests.csproj -c Release --filter "FullyQualifiedName~HarnessMetricsThresholdTests"
-
-      - name: Upload Windows harness artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-harness
-          path: artifacts/windows
-          retention-days: 7
-
-  pack-and-publish:
-    name: Pack & Publish
-    runs-on: ubuntu-latest
-    needs: [native-macos, build, harness-linux, harness-macos, harness-windows]
-    env:
-      NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download macOS native bridge
-        uses: actions/download-artifact@v4
-        with:
-          name: native-macos
-          path: native-artifacts/macos
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-
-      - name: Extract version from tag
-        id: version
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-
-      - name: Install macOS native bridge
-        run: |
-          mkdir -p src/PrintingTools.MacOS/native/OSX
-          cp native-artifacts/macos/PrintingToolsMacBridge.dylib src/PrintingTools.MacOS/native/OSX/PrintingToolsMacBridge.dylib
-
-      - name: Restore solution
-        run: dotnet restore PrintingTool.sln
-
-      - name: Pack solution
-        run: dotnet pack PrintingTool.sln -c Release --no-restore -o artifacts/packages -p:Version=${{ steps.version.outputs.VERSION }} -p:ContinuousIntegrationBuild=true
+          set -euo pipefail
+          for project in PrintingTools.Core PrintingTools.Cups PrintingTools.Windows; do
+            dotnet pack "src/$project/$project.csproj" -c Release --no-restore \
+              -o artifacts/packages \
+              -p:Version=${{ steps.version.outputs.version }} \
+              -p:ContinuousIntegrationBuild=true
+          done
 
       - name: Verify packages
         run: |
           set -euo pipefail
-          expected=(
-            "PrintingTools"
-            "PrintingTools.Core"
-            "PrintingTools.Linux"
-            "PrintingTools.MacOS"
-            "PrintingTools.UI"
-            "PrintingTools.Windows"
-          )
-
-          for package in "${expected[@]}"; do
-            ls artifacts/packages/${package}.*.nupkg >/dev/null 2>&1
-            ls artifacts/packages/${package}.*.snupkg >/dev/null 2>&1
+          for package in PrintingTools.Core PrintingTools.Cups PrintingTools.Windows; do
+            ls artifacts/packages/"$package".*.nupkg
+            ls artifacts/packages/"$package".*.snupkg
+            unzip -l artifacts/packages/"$package".*.nupkg | grep -F "README.md"
+            unzip -l artifacts/packages/"$package".*.nupkg | grep -F "LICENSE"
           done
 
-          unzip -l artifacts/packages/PrintingTools.MacOS.*.nupkg | grep -F "runtimes/osx/native/PrintingToolsMacBridge.dylib"
-
-      - name: Upload release packages
+      - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
-          name: release-packages
+          name: packages
           path: artifacts/packages
           retention-days: 7
 
-      - name: Publish NuGet packages
-        if: ${{ env.NUGET_API_KEY != '' }}
+      - name: Attach packages to the GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           shopt -s nullglob
-
-          for package in artifacts/packages/*.nupkg; do
-            dotnet nuget push "$package" --api-key "$NUGET_API_KEY" --source "$NUGET_SOURCE" --skip-duplicate
-          done
-
-          for symbols in artifacts/packages/*.snupkg; do
-            dotnet nuget push "$symbols" --api-key "$NUGET_API_KEY" --source "$NUGET_SOURCE" --skip-duplicate
-          done
-
-      - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            artifacts/packages/*.nupkg
-            artifacts/packages/*.snupkg
-          tag_name: ${{ github.ref_name }}
-          name: PrintingTools ${{ steps.version.outputs.VERSION }}
-          generate_release_notes: true
-          prerelease: ${{ contains(steps.version.outputs.VERSION, '-') }}
+          files=(artifacts/packages/*.nupkg artifacts/packages/*.snupkg)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+              --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          fi

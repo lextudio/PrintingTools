@@ -1,191 +1,199 @@
-# PrintingTools
+# PrintingTools (lextudio fork)
 
-> **lextudio fork.** This fork makes `PrintingTools.Core` UI-framework neutral (no Avalonia or Skia) and is being
-> ported to WPF for LibreWPF's `System.Printing`. See [PORTING.md](PORTING.md) for the layers, what is done, and what
-> was removed. The rest of this README describes upstream and is not yet updated.
+> **This is the `lextudio` fork of [PrintingTools](https://github.com/wieslawsoltes/PrintingTools), and this README
+> describes only this fork.** Upstream's Avalonia-based package set no longer exists here: the core is now
+> UI-framework neutral, Linux/macOS go through a managed CUPS/IPP adapter, and WPF (built against
+> [LibreWPF](https://github.com/lextudio/LibreWPF)) replaces Avalonia. Upstream's README is in the git history and on
+> the `upstream/main` branch.
 
-Cross-platform .NET 10 printing toolkit for applications that need consistent print dialogs, previews, pagination, and job submission across Windows, macOS, and Linux.
+PrintingTools is a .NET printing layer for applications that need printer discovery, capability inspection, page
+pagination (standard, N-up, booklet, poster), preview rendering, job submission, and XPS/PDF export behind one
+API.
 
-[![CI](https://github.com/wieslawsoltes/PrintingTools/actions/workflows/ci.yml/badge.svg)](https://github.com/wieslawsoltes/PrintingTools/actions/workflows/ci.yml)
-[![Release](https://github.com/wieslawsoltes/PrintingTools/actions/workflows/release.yml/badge.svg)](https://github.com/wieslawsoltes/PrintingTools/actions/workflows/release.yml)
-[![Docs](https://github.com/wieslawsoltes/PrintingTools/actions/workflows/docs.yml/badge.svg)](https://github.com/wieslawsoltes/PrintingTools/actions/workflows/docs.yml)
-[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)](https://dotnet.microsoft.com)
-[![Avalonia](https://img.shields.io/badge/Avalonia-11.x-8b44ac)](https://avaloniaui.net)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/wieslawsoltes/PrintingTools/blob/main/LICENSE)
+The fork exists so that a UI framework supplies only content and rendering, while everything else — pagination,
+tickets, sessions, adapters — stays framework-neutral and reusable. LibreWPF's `System.Printing` builds on it.
 
-## NuGet Packages
+Layer-by-layer progress, removed pieces, and known gaps:
+[PORTING.md](https://github.com/lextudio/PrintingTools/blob/main/PORTING.md).
 
-### Primary Packages
+## What is in this fork
 
-| Package | NuGet | Description |
+| Component | UI framework | State |
 | --- | --- | --- |
-| **PrintingTools** | [![NuGet](https://img.shields.io/nuget/v/PrintingTools.svg)](https://www.nuget.org/packages/PrintingTools) | Avalonia bootstrapper that wires the platform adapter at startup and exposes `UsePrintingTools` helpers. |
-| **PrintingTools.Core** | [![NuGet](https://img.shields.io/nuget/v/PrintingTools.Core.svg)](https://www.nuget.org/packages/PrintingTools.Core) | Cross-platform contracts, pagination/rendering pipeline, diagnostics, and option models. |
-| **PrintingTools.UI** | [![NuGet](https://img.shields.io/nuget/v/PrintingTools.UI.svg)](https://www.nuget.org/packages/PrintingTools.UI) | Reusable Avalonia dialogs and preview UI for page setup and print preview scenarios. |
-| **PrintingTools.Windows** | [![NuGet](https://img.shields.io/nuget/v/PrintingTools.Windows.svg)](https://www.nuget.org/packages/PrintingTools.Windows) | Windows adapter with Win32 queue discovery, capability inspection, and XPS/PDF rendering flows. |
-| **PrintingTools.MacOS** | [![NuGet](https://img.shields.io/nuget/v/PrintingTools.MacOS.svg)](https://www.nuget.org/packages/PrintingTools.MacOS) | macOS adapter with AppKit integration, Quartz PDF output, and a universal native preview bridge. |
-| **PrintingTools.Linux** | [![NuGet](https://img.shields.io/nuget/v/PrintingTools.Linux.svg)](https://www.nuget.org/packages/PrintingTools.Linux) | Linux CUPS/GTK adapter with portal-aware dialog support and managed PDF submission. |
+| `PrintingTools.Core` | none | Tested. No Avalonia or Skia reference: geometry, content model (`IPrintContent`), pagination, preview model, ticket/capability/option models, diagnostics, and the `IPrintRenderService` hook that the UI layer implements. |
+| `PrintingTools.Cups` | none | Tested against an in-process fake CUPS server and read-only against a real local CUPS. Managed IPP/1.1 client (no libcups); submits `application/pdf` through Validate-Job + Print-Job. Covers Linux and macOS. |
+| `PrintingTools.Windows` | none | Compiles; untested on Windows. Win32 queue discovery, capability inspection, spool submission, and job monitoring; rendering arrives as an injected `IPrintRenderService`. |
+| `PrintingTools.Wpf` | WPF (LibreWPF) | Compiles against LibreWPF, not yet run. `WpfVisualContent`, `PrintLayout` attached properties, and `WpfRenderService` (bitmaps, XPS, raster PDF). Page setup and preview dialogs are not written yet. |
+| `PrintingTools.Linux` / `PrintingTools.MacOS` | Avalonia-era | Still in the tree, superseded by `PrintingTools.Cups`, pending removal. |
 
-## Key Features
+There is no automatic adapter discovery any more: `PrintingToolsOptions.AdapterFactory` must be set, otherwise the
+registry resolves an adapter that reports every operation as unsupported.
 
-- Unified `IPrintManager` API for printer discovery, session creation, preview generation, and print submission.
-- Platform adapters for Win32/XPS, macOS AppKit, and Linux CUPS/GTK with managed fallbacks for headless and CI runs.
-- Built-in pagination, layout modes (`standard`, `N-up`, `booklet`, `poster`), vector/PDF export via Skia, and diagnostics hooks.
-- Optional Avalonia UI components for page setup, preview windows, and macOS native preview hosting.
-- Cross-platform harnesses and samples that validate output, metrics, and environment-specific behavior in CI.
+## Differences from upstream
 
-## Package Selection
+- `PrintingTools.Core` no longer draws: visual-tree content is opaque, and pagination output (N-up sheets, poster
+  tiles, blank pages) is data that a renderer interprets.
+- `IPrintRenderService` has one shape for all output — `RenderBitmaps`, `CreateXps`, `CreatePdf` — replacing the
+  Skia exporters and `IVectorPageRenderer`.
+- `PrintingTools.Linux` and `PrintingTools.MacOS` are replaced by `PrintingTools.Cups`.
+- Removed: `src/PrintingTools.UI`, the `PrintingTools` Avalonia bootstrapper, `samples/AvaloniaSample`,
+  `tests/PrintingTools.Tests`, and the vendored `exten/Avalonia` and `exten/wpf` submodules.
+- Added: `src/PrintingTools.Wpf` and `tests/PrintingTools.Wpf.Tests`.
 
-| Scenario | Recommended package set |
+The harnesses in `samples/` and most of `docs/` and `site/` still describe the upstream Avalonia layout and have
+not been rewritten for this fork; the site is deployed manually until they are.
+
+## Repository layout
+
+| Path | Contents |
 | --- | --- |
-| Avalonia app that wants automatic platform registration | `PrintingTools` |
-| Avalonia app that also wants ready-made dialogs and preview windows | `PrintingTools` + `PrintingTools.UI` |
-| Custom UI or headless workflow with direct control over the pipeline | `PrintingTools.Core` + one or more platform packages |
-| Platform-specific integration or diagnostics work | `PrintingTools.Windows`, `PrintingTools.MacOS`, or `PrintingTools.Linux` directly |
+| `src/PrintingTools.Core` | Framework-neutral pipeline described above. |
+| `src/PrintingTools.Cups` | CUPS/IPP adapter and IPP codec, with `CupsPrintAdapterFactory`. |
+| `src/PrintingTools.Windows` | Win32 adapter, with `Win32PrintAdapterFactory`. |
+| `src/PrintingTools.Wpf` | WPF content, composer, and render service. Not packable yet. |
+| `src/PrintingTools.Linux`, `src/PrintingTools.MacOS` | Superseded, pending removal. |
+| `tests/` | xUnit suites for Core, Cups, Windows, and the WPF PDF writer. |
+| `samples/` | Upstream harnesses; not yet ported to this fork. |
+| `docs/`, `site/` | Notes and the Lunet documentation site; mostly upstream-era. |
 
-## Architecture Overview
+## Building
 
-| Package | Purpose |
-| --- | --- |
-| `src/PrintingTools.Core` | Cross-platform contracts (`IPrintManager`, `PrintServiceRegistry`), pagination/rendering pipeline, diagnostics, and option models. |
-| `src/PrintingTools.Windows` | Win32 adapter for queue discovery, XPS/PDF export, native dialog orchestration, and job monitoring. |
-| `src/PrintingTools.MacOS` | AppKit bridge with preview hosting (`MacPreviewHost`), sandbox-aware ticket handling, and Quartz PDF output. |
-| `src/PrintingTools.Linux` | CUPS/IPP adapter that shells through `lp`/`lpoptions`, detects GTK dialogs, and supports Flatpak/Snap portals. |
-| `src/PrintingTools.UI` | Avalonia page setup dialog, preview window, and supporting view models. |
-| `src/PrintingTools` | `AppBuilder.UsePrintingTools` extension that wires the right adapter at runtime and exposes helper accessors. |
-
-The adapters register through `PrintingToolsOptions.AdapterFactory`. Configure `PrintServiceRegistry` once during startup, or call `AppBuilder.UsePrintingTools(...)` in Avalonia, and then resolve the active `IPrintManager` through `PrintServiceRegistry.EnsureManager()`.
-
-## Repository Layout
-
-| Path | Description |
-| --- | --- |
-| `src/` | Library implementation projects described above. |
-| `samples/` | Avalonia desktop sample and platform harnesses for Windows, macOS, and Linux. |
-| `tests/PrintingTools.Tests` | Unit tests and harness metric threshold validation. |
-| `docs/` | Design notes, platform guides, migration help, release-readiness notes, and feature parity tracking. |
-| `exten/` | Vendored prerequisites used by the samples and research branches. |
-
-## Getting Started
-
-### Prerequisites
-
-- [.NET SDK 10.0.100-rc.2](https://github.com/wieslawsoltes/PrintingTools/blob/main/global.json) with prerelease support enabled.
-- Windows: Win32 spooler available and XPS support enabled.
-- macOS: macOS 14+ with Xcode command line tools for building the native preview bridge.
-- Linux: CUPS 2.3+, `cups-client` (`lp`, `lpoptions`), and GTK 3/4 libraries for native dialog integration.
-
-### Install Packages
-
-For a typical Avalonia app:
+Requires the .NET 10 SDK (`global.json` rolls forward from 10.0.100).
 
 ```bash
-dotnet add package PrintingTools
-dotnet add package PrintingTools.UI
-```
-
-For direct pipeline usage without the packaged UI:
-
-```bash
-dotnet add package PrintingTools.Core
-dotnet add package PrintingTools.Windows
-```
-
-Swap the platform package as needed for macOS or Linux.
-
-### Restore and Build
-
-```bash
-git clone https://github.com/wieslawsoltes/PrintingTools.git
-cd PrintingTools
-dotnet restore PrintingTool.sln
 dotnet build PrintingTool.sln -c Release
 ```
 
-### Configure Printing in Your App
+The solution contains Core, Cups, Windows, and their test projects. It deliberately leaves out the WPF layer, the
+two superseded adapters, and the samples.
+
+```bash
+dotnet test tests/PrintingTools.Core.Tests
+dotnet test tests/PrintingTools.Cups.Tests
+```
+
+`PrintingTools.Windows.Tests` runs on Windows; elsewhere it only checks the platform-independent paths.
+
+### The WPF layer needs a LibreWPF checkout
+
+`PrintingTools.Wpf` references LibreWPF's assemblies and `ProGPU.Wpf.Interop` at project level, never through
+NuGet packages. Point `LibreWpfRoot` at a LibreWPF checkout whose `artifacts/ref` reference assemblies are already
+built. When this repository sits at `external/PrintingTools` inside that checkout, the default (four levels up)
+finds it.
+
+```bash
+dotnet build src/PrintingTools.Wpf/PrintingTools.Wpf.csproj -p:LibreWpfRoot=/path/to/LibreWPF/
+dotnet test tests/PrintingTools.Wpf.Tests -p:LibreWpfRoot=/path/to/LibreWPF/
+```
+
+The WPF test project runs only the framework-free `RasterPdfWriter` tests. Compositing, XPS, and bitmap paths need
+LibreWPF's runtime assemblies in a LibreWPF.Sdk host: a plain test host fails to load LibreWPF's `WindowsBase`
+next to the shared framework's copy.
+
+### Continuous integration
+
+[`ci.yml`](https://github.com/lextudio/PrintingTools/blob/main/.github/workflows/ci.yml) runs on pushes to any
+branch, on pull requests, and on demand:
+
+- restores and builds `PrintingTool.sln`, then runs the Core, CUPS, and Windows test projects on Ubuntu, macOS, and
+  Windows;
+- builds the Lunet documentation site from `site/`;
+- packs `PrintingTools.Core`, `PrintingTools.Cups`, and `PrintingTools.Windows`, and checks each package carries
+  this README and the license.
+
+The WPF layer is not built there: it needs a LibreWPF checkout with `artifacts/ref`, so it stays a local, opt-in
+build until a runner can provision one.
+
+[`release.yml`](https://github.com/lextudio/PrintingTools/blob/main/.github/workflows/release.yml) runs for `v*`
+tags and on demand: it builds, tests, packs the same three projects with the tag version, and attaches the
+packages to the GitHub release. It does not publish to NuGet — the package IDs belong to upstream.
+
+## Using it
+
+### Wire the services
 
 ```csharp
 using PrintingTools.Core;
+using PrintingTools.Core.Rendering;
+using PrintingTools.Cups;
 
-var options = new PrintingToolsOptions
+// Your UI layer supplies the renderer; the packages do not draw.
+IPrintRenderService renderer = CreateRenderer();
+
+PrintServiceRegistry.Configure(new PrintingToolsOptions
 {
-    DiagnosticSink = evt => Console.WriteLine($"[{evt.Category}] {evt.Message}")
-};
+    RenderService = renderer,
+    AdapterFactory = () => new CupsPrintAdapterFactory(renderer).CreateAdapter()!,
+});
 
-PrintServiceRegistry.Configure(options);
 var manager = PrintServiceRegistry.EnsureManager();
 ```
 
-### Avalonia Applications
+`CreateRenderer()` stands for your implementation of `IPrintRenderService`. The WPF layer in this repository is
+one such implementation (see below); the NuGet packages do not ship a renderer, so a consumer supplies its own.
+On Windows, use `new Win32PrintAdapterFactory(renderer)` as the factory. Printer discovery and capability
+inspection work without a renderer; submission and export do not.
+
+### WPF content and renderer (source checkout only)
+
+`PrintingTools.Wpf` is built from this repository against LibreWPF and is not published as a package yet, so the
+following applies to a checkout with `LibreWpfRoot` set:
 
 ```csharp
-using Avalonia;
-using PrintingTools;
-using PrintingTools.Core;
+using PrintingTools.Wpf;
 
-AppBuilder.Configure<App>()
-    .UsePlatformDetect()
-    .UsePrintingTools(options =>
-    {
-        options.EnablePreview = true;
-        options.DefaultTicket = PrintTicketModel.CreateDefault();
-    })
-    .StartWithClassicDesktopLifetime(args);
+var renderer = new WpfRenderService();
+var content = new WpfVisualContent(panel);
+var document = PrintDocument.FromContent(content);
 ```
 
-### Request a Preview or Print Session
+`PrintLayout` attached properties refine a visual before it is captured: `IsPrintable`, `IsPageBreakAfter`,
+`Scale`, `Margins`, and `SelectionBounds` (selection-only printing, in the visual's own coordinates). The
+properties on the root visual become the content's `LayoutHints` and override the page settings passed to
+`FromContent`.
+
+### Print or preview
 
 ```csharp
-var document = PrintDocument.FromVisual(myVisual);
-var request = new PrintRequest(document)
+var session = await manager.RequestSessionAsync(new PrintRequest(document)
 {
     Options = new PrintOptions { ShowPrintDialog = true },
-    Ticket = PrintTicketModel.CreateDefault(),
-    Description = "Quarterly report"
-};
+    Description = "Quarterly report",
+});
 
-var session = await manager.RequestSessionAsync(request);
 var preview = await manager.CreatePreviewAsync(session);
-
 await manager.PrintAsync(session);
 ```
 
-`CreatePreviewAsync(...)` returns a `PrintPreviewModel` that you can render in `PrintingTools.UI.Controls.PrintPreviewWindow` or a platform-specific preview host.
+Pagination options (`LayoutKind`: standard, N-up, booklet, poster; page range; margins; orientation) travel in
+`PrintOptions`/`PrintTicketModel`, and adapters negotiate them against `PrintCapabilities`.
 
-## Samples and Harnesses
+### Export without a printer
 
-| Sample | Command | Highlights |
-| --- | --- | --- |
-| `samples/AvaloniaSample` | `dotnet run --project samples/AvaloniaSample/AvaloniaSample.csproj` | Desktop UI demonstrating preview, native dialogs, page setup, and job history. |
-| `samples/WindowsPrintHarness` | `dotnet run -c Release --project samples/WindowsPrintHarness/WindowsPrintHarness.csproj -- --output=artifacts/windows/output.pdf --metrics=artifacts/windows/metrics.json --stress=3` | Headless smoke tests for the Win32 adapter, managed PDF export, and metrics capture. |
-| `samples/MacSandboxHarness` | `dotnet run -c Release --project samples/MacSandboxHarness/MacSandboxHarness.csproj -- --headless --output=artifacts/macos/output.pdf --metrics=artifacts/macos/metrics.json --stress=3` | Validates AppKit bridge behavior, Quartz PDF output, and sandbox-aware diagnostics. |
-| `samples/LinuxSandboxHarness` | `GTK_USE_PORTAL=1 GIO_USE_PORTALS=1 dotnet run -c Release --project samples/LinuxSandboxHarness/LinuxSandboxHarness.csproj -- --print --output=artifacts/linux/output.pdf --metrics=artifacts/linux/metrics.json --stress=3` | Exercises the CUPS adapter, portal-aware dialogs, and managed PDF generation for CI. |
+```csharp
+using PrintingTools.Core.Pagination;
+
+var pages = DefaultPrintPaginator.Instance.Paginate(document, session.Options);
+File.WriteAllBytes("out.xps", renderer.CreateXps(pages));
+File.WriteAllBytes("out.pdf", renderer.CreatePdf(pages));
+```
+
+`CreatePdf` turns the pages into a PDF (the WPF renderer writes a raster PDF, one image per page at
+`WpfRenderService.PdfDpi`, 200 DPI by default); a vector PDF writer is future work. `CreateXps` returns an XPS
+package through `XpsDocument`.
 
 ## Documentation
 
-- Documentation site: [wieslawsoltes.github.io/PrintingTools](https://wieslawsoltes.github.io/PrintingTools)
-- API reference: [docs/printing-api-reference.md](https://github.com/wieslawsoltes/PrintingTools/blob/main/docs/printing-api-reference.md)
-- Migration guide: [docs/printing-migration-guide.md](https://github.com/wieslawsoltes/PrintingTools/blob/main/docs/printing-migration-guide.md)
-- Platform notes: [Windows](https://github.com/wieslawsoltes/PrintingTools/blob/main/docs/windows-printing-notes.md), [macOS](https://github.com/wieslawsoltes/PrintingTools/blob/main/docs/macos-printing-notes.md), [Linux](https://github.com/wieslawsoltes/PrintingTools/blob/main/docs/linux-printing-notes.md)
-- Platform support matrix: [docs/platform-support-matrix.md](https://github.com/wieslawsoltes/PrintingTools/blob/main/docs/platform-support-matrix.md)
-- Sample walkthroughs: [docs/printing-sample-walkthroughs.md](https://github.com/wieslawsoltes/PrintingTools/blob/main/docs/printing-sample-walkthroughs.md)
-- Architecture and planning notes: [phase2-architecture](https://github.com/wieslawsoltes/PrintingTools/blob/main/docs/phase2-architecture.md), [feature-parity-matrix](https://github.com/wieslawsoltes/PrintingTools/blob/main/docs/feature-parity-matrix.md), [wpf-printing-parity-plan](https://github.com/wieslawsoltes/PrintingTools/blob/main/docs/wpf-printing-parity-plan.md)
+- [PORTING.md](https://github.com/lextudio/PrintingTools/blob/main/PORTING.md) — layers, removed pieces, and what
+  has actually been verified.
+- [docs/](https://github.com/lextudio/PrintingTools/tree/main/docs) — design notes and platform guides from
+  upstream; use them for intent, not for current APIs.
+- [site/](https://github.com/lextudio/PrintingTools/tree/main/site) — Lunet site sources; the articles still
+  describe the Avalonia-era package set. Build locally with `./build-docs.sh` and `./serve-docs.sh`.
 
-Build docs locally:
-```bash
-./build-docs.sh
-./serve-docs.sh
-```
+## Upstream and license
 
-PowerShell equivalents are available as `build-docs.ps1`, `check-docs.ps1`, and `serve-docs.ps1`.
+Upstream project: [wieslawsoltes/PrintingTools](https://github.com/wieslawsoltes/PrintingTools).
 
-## Release and CI
-
-- [`ci.yml`](https://github.com/wieslawsoltes/PrintingTools/blob/main/.github/workflows/ci.yml) runs cross-platform restore/build/test, executes the Windows/macOS/Linux harnesses, and validates that all NuGet packages can be packed.
-- [`docs.yml`](https://github.com/wieslawsoltes/PrintingTools/blob/main/.github/workflows/docs.yml) builds the Lunet site and publishes it to GitHub Pages on pushes to the primary branch.
-- [`release.yml`](https://github.com/wieslawsoltes/PrintingTools/blob/main/.github/workflows/release.yml) runs on tags like `v0.2.0`, packs all six publishable libraries, verifies the macOS native bridge is present in the package, publishes to NuGet, and creates a GitHub release.
-- Configure `NUGET_API_KEY` in repository secrets before using the release workflow for publishing.
-
-## License
-
-Distributed under the terms of the [MIT License](https://github.com/wieslawsoltes/PrintingTools/blob/main/LICENSE).
+MIT, see [LICENSE](https://github.com/lextudio/PrintingTools/blob/main/LICENSE). The original copyright notice
+(`Copyright (c) 2025 Wiesław Šoltés`) stays in place.

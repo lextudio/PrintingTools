@@ -78,24 +78,12 @@ with api.dotnet
             path: "../src/PrintingTools.Core/PrintingTools.Core.csproj"
         },
         {
+            name: "PrintingTools.Cups",
+            path: "../src/PrintingTools.Cups/PrintingTools.Cups.csproj"
+        },
+        {
             name: "PrintingTools.Windows",
             path: "../src/PrintingTools.Windows/PrintingTools.Windows.csproj"
-        },
-        {
-            name: "PrintingTools.MacOS",
-            path: "../src/PrintingTools.MacOS/PrintingTools.MacOS.csproj"
-        },
-        {
-            name: "PrintingTools.Linux",
-            path: "../src/PrintingTools.Linux/PrintingTools.Linux.csproj"
-        },
-        {
-            name: "PrintingTools.UI",
-            path: "../src/PrintingTools.UI/PrintingTools.UI.csproj"
-        },
-        {
-            name: "PrintingTools",
-            path: "../src/PrintingTools/PrintingTools.csproj"
         }
     ]
     external_apis = [
