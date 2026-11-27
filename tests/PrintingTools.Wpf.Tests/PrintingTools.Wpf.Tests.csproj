@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Only the WPF-free parts of PrintingTools.Wpf run here (the PDF writer). Anything that touches WPF types needs
-    LibreWPF's runtime assemblies in a LibreWPF.Sdk host: a plain test host fails to load WindowsBase 11.0.0.0
-    next to the shared framework's identical version. The reference assemblies are needed to compile only.
+    The test assembly itself never touches WPF types. RuntimeProbe (compiled against LibreWPF's reference assemblies) is
+    loaded by AlcHost into an isolated AssemblyLoadContext that contains LibreWPF's real WPF assemblies, because a plain
+    test host cannot load WindowsBase 11.0.0.0 next to the shared framework's identical version.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -23,11 +23,21 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\PrintingTools.Wpf\PrintingTools.Wpf.csproj" />
+    <Compile Include="..\..\src\PrintingTools.Wpf\RasterPdfWriter.cs" Link="RasterPdfWriter.cs" />
+    <ProjectReference Include="..\..\src\PrintingTools.Core\PrintingTools.Core.csproj" />
+    <ProjectReference Include="..\PrintingTools.Wpf.RuntimeProbe\PrintingTools.Wpf.RuntimeProbe.csproj" ReferenceOutputAssembly="false" />
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>LibreWpfRoot</_Parameter1>
+      <_Parameter2>$(LibreWpfRoot)</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 
-  <ItemGroup Condition="'$(LibreWpfRoot)' != ''">
-    <Reference Include="$(LibreWpfRoot)artifacts/ref/*/Release/net10.0/*.dll" Exclude="$(LibreWpfRoot)artifacts/ref/PresentationUI/**;$(LibreWpfRoot)artifacts/ref/UIAutomation*/**" Private="false" />
-  </ItemGroup>
+  <!-- The probe and the support assemblies it needs live next to the tests, outside the default load context's probing. -->
+  <Target Name="CopyProbe" AfterTargets="Build">
+    <ItemGroup>
+      <_ProbeFile Include="$(MSBuildThisFileDirectory)..\PrintingTools.Wpf.RuntimeProbe\bin\$(Configuration)\$(TargetFramework)\PrintingTools.Wpf.RuntimeProbe.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ProbeFile)" DestinationFolder="$(OutDir)probe" />
+  </Target>
 
 </Project>

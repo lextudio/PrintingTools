@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Compiles the sources of PrintingTools.Wpf together with a Probe class against LibreWPF's reference assemblies. The
+    assembly is loaded by PrintingTools.Wpf.Tests into an isolated AssemblyLoadContext that holds LibreWPF's real WPF
+    assemblies (a plain test host cannot: WindowsBase 11.0.0.0 clashes with the shared framework's). Nothing here is
+    packed or part of PrintingTool.sln.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>PrintingTools.Wpf</RootNamespace>
+    <LibreWpfRoot Condition="'$(LibreWpfRoot)' == '' and Exists('$(MSBuildThisFileDirectory)../../../../artifacts/ref')">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', '..', '..'))</LibreWpfRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\PrintingTools.Wpf\*.cs" Link="PrintingTools.Wpf\%(Filename)%(Extension)" />
+    <ProjectReference Include="..\..\src\PrintingTools.Core\PrintingTools.Core.csproj" />
+    <PackageReference Include="System.IO.Packaging" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(LibreWpfRoot)' != ''">
+    <Reference Include="$(LibreWpfRoot)artifacts/ref/*/Release/net10.0/*.dll" Exclude="$(LibreWpfRoot)artifacts/ref/PresentationUI/**;$(LibreWpfRoot)artifacts/ref/UIAutomation*/**" Private="false" />
+    <ProjectReference Include="$(LibreWpfRoot)src/ProGPU.Wpf.Interop/ProGPU.Wpf.Interop.csproj" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>
