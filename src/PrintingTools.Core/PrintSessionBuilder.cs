@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using Avalonia;
+using PrintingTools.Core.Geometry;
 using PrintingTools.Core.Pagination;
 
 namespace PrintingTools.Core;
@@ -12,19 +12,20 @@ public sealed class PrintSessionBuilder
     private readonly PrintOptions _options = new();
     private IPrintPaginator? _paginator;
 
-    public PrintSessionBuilder AddVisual(Visual visual, PrintPageSettings? settings = null)
+    public PrintSessionBuilder AddContent(IPrintContent content, PrintPageSettings? settings = null)
     {
-        ArgumentNullException.ThrowIfNull(visual);
-        if (!PrintLayoutHints.GetIsPrintable(visual))
+        ArgumentNullException.ThrowIfNull(content);
+        var hints = content.LayoutHints ?? PrintLayoutHints.Default;
+        if (!hints.IsPrintable)
         {
             return this;
         }
 
         var baseSettings = (settings ?? PrintPageSettings.Default).Clone();
-        var pageSettings = PrintLayoutHints.CreateSettings(visual, baseSettings);
-        var pageBreakAfter = PrintLayoutHints.GetIsPageBreakAfter(visual);
+        var pageSettings = hints.CreateSettings(baseSettings);
+        var pageBreakAfter = hints.IsPageBreakAfter;
 
-        _pageSources.Add(() => new VisualPrintPageEnumerator(visual, pageSettings, pageBreakAfter));
+        _pageSources.Add(() => new ContentPrintPageEnumerator(content, pageSettings, pageBreakAfter));
         return this;
     }
 

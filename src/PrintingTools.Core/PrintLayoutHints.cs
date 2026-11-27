@@ -1,99 +1,53 @@
-using Avalonia;
-using Avalonia.Media;
+using PrintingTools.Core.Geometry;
 
 namespace PrintingTools.Core;
 
 /// <summary>
-/// Provides attached properties that describe how Avalonia visuals should participate in printing.
+/// UI-framework-neutral hints that describe how a piece of content participates in printing. A UI layer (for
+/// example the WPF layer, through attached properties) fills this in and exposes it from
+/// <see cref="IPrintContent.LayoutHints"/>.
 /// </summary>
-public class PrintLayoutHints
+public sealed class PrintLayoutHints
 {
-    private PrintLayoutHints()
-    {
-    }
+    /// <summary>Hints that leave every decision to the print options.</summary>
+    public static PrintLayoutHints Default { get; } = new();
 
-    public static readonly AttachedProperty<bool> IsPrintableProperty =
-        AvaloniaProperty.RegisterAttached<PrintLayoutHints, Visual, bool>(
-            "IsPrintable", true, inherits: true);
+    /// <summary>Gets or sets whether the content may be printed at all.</summary>
+    public bool IsPrintable { get; init; } = true;
 
-    public static readonly AttachedProperty<Thickness?> MarginsProperty =
-        AvaloniaProperty.RegisterAttached<PrintLayoutHints, Visual, Thickness?>(
-            "Margins", inherits: true);
+    /// <summary>Gets or sets whether a page break follows this content.</summary>
+    public bool IsPageBreakAfter { get; init; }
 
-    public static readonly AttachedProperty<double?> ScaleProperty =
-        AvaloniaProperty.RegisterAttached<PrintLayoutHints, Visual, double?>(
-            "Scale", inherits: true);
+    /// <summary>Gets or sets the page margins in device-independent pixels, overriding the defaults.</summary>
+    public Thickness? Margins { get; init; }
 
-    public static readonly AttachedProperty<bool> IsPageBreakAfterProperty =
-        AvaloniaProperty.RegisterAttached<PrintLayoutHints, Visual, bool>(
-            "IsPageBreakAfter", false, inherits: false);
+    /// <summary>Gets or sets the content scale, overriding the defaults.</summary>
+    public double? Scale { get; init; }
 
-    public static readonly AttachedProperty<Size?> TargetPageSizeProperty =
-        AvaloniaProperty.RegisterAttached<PrintLayoutHints, Visual, Size?>(
-            "TargetPageSize", inherits: true);
+    /// <summary>Gets or sets the target page size in device-independent pixels.</summary>
+    public Size? TargetPageSize { get; init; }
 
-    public static readonly AttachedProperty<Rect?> SelectionBoundsProperty =
-        AvaloniaProperty.RegisterAttached<PrintLayoutHints, Visual, Rect?>(
-            "SelectionBounds", inherits: true);
-
-    public static bool GetIsPrintable(Visual element) =>
-        element.GetValue(IsPrintableProperty);
-
-    public static void SetIsPrintable(Visual element, bool value) =>
-        element.SetValue(IsPrintableProperty, value);
-
-    public static Thickness? GetMargins(Visual element) =>
-        element.GetValue(MarginsProperty);
-
-    public static void SetMargins(Visual element, Thickness? value) =>
-        element.SetValue(MarginsProperty, value);
-
-    public static double? GetScale(Visual element) =>
-        element.GetValue(ScaleProperty);
-
-    public static void SetScale(Visual element, double? value) =>
-        element.SetValue(ScaleProperty, value);
-
-    public static bool GetIsPageBreakAfter(Visual element) =>
-        element.GetValue(IsPageBreakAfterProperty);
-
-    public static void SetIsPageBreakAfter(Visual element, bool value) =>
-        element.SetValue(IsPageBreakAfterProperty, value);
-
-    public static Size? GetTargetPageSize(Visual element) =>
-        element.GetValue(TargetPageSizeProperty);
-
-    public static void SetTargetPageSize(Visual element, Size? value) =>
-        element.SetValue(TargetPageSizeProperty, value);
-
-    public static Rect? GetSelectionBounds(Visual element) =>
-        element.GetValue(SelectionBoundsProperty);
-
-    public static void SetSelectionBounds(Visual element, Rect? value) =>
-        element.SetValue(SelectionBoundsProperty, value);
+    /// <summary>Gets or sets the sub-rectangle of the content to print.</summary>
+    public Rect? SelectionBounds { get; init; }
 
     /// <summary>
-    /// Creates <see cref="PrintPageSettings"/> from the attached properties on the supplied visual.
+    /// Creates <see cref="PrintPageSettings"/> from these hints, falling back to <paramref name="fallback"/> for
+    /// every value the hints do not set.
     /// </summary>
-    public static PrintPageSettings CreateSettings(Visual visual, PrintPageSettings fallback)
+    public PrintPageSettings CreateSettings(PrintPageSettings fallback)
     {
-        var margins = GetMargins(visual);
-        var scale = GetScale(visual);
-        var targetSize = GetTargetPageSize(visual);
-
-        var selectionBounds = GetSelectionBounds(visual);
-
-        if (margins is null && scale is null && targetSize is null && selectionBounds is null)
+        ArgumentNullException.ThrowIfNull(fallback);
+        if (Margins is null && Scale is null && TargetPageSize is null && SelectionBounds is null)
         {
             return fallback;
         }
 
         return new PrintPageSettings
         {
-            Margins = margins ?? fallback.Margins,
-            Scale = scale ?? fallback.Scale,
-            TargetSize = targetSize ?? fallback.TargetSize,
-            SelectionBounds = selectionBounds ?? fallback.SelectionBounds
+            Margins = Margins ?? fallback.Margins,
+            Scale = Scale ?? fallback.Scale,
+            TargetSize = TargetPageSize ?? fallback.TargetSize,
+            SelectionBounds = SelectionBounds ?? fallback.SelectionBounds
         };
     }
 }

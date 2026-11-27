@@ -7,8 +7,8 @@
     <Company Condition="'$(Company)' == ''">PrintingTools</Company>
     <Copyright Condition="'$(Copyright)' == ''">Copyright © 2026 PrintingTools Contributors</Copyright>
     <RepositoryType>git</RepositoryType>
-    <RepositoryUrl>https://github.com/wieslawsoltes/PrintingTools</RepositoryUrl>
-    <PackageProjectUrl>https://github.com/wieslawsoltes/PrintingTools</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/lextudio/PrintingTools</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/lextudio/PrintingTools</PackageProjectUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>

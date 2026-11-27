@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using Avalonia;
+using PrintingTools.Core.Geometry;
 using PrintingTools.Core.Pagination;
 
 namespace PrintingTools.Core;
 
 /// <summary>
-/// Represents a printing job created from Avalonia visuals or custom page sources.
+/// Represents a printing job created from content (visual trees, document pages) or custom page sources.
 /// </summary>
 public sealed class PrintSession
 {
@@ -127,7 +127,7 @@ public sealed class PrintSession
 }
 
 /// <summary>
-/// Holds information required to generate printable pages from Avalonia content.
+/// Holds information required to generate printable pages from content.
 /// </summary>
 public sealed class PrintDocument
 {
@@ -146,20 +146,22 @@ public sealed class PrintDocument
     internal static PrintDocument FromFactories(IReadOnlyList<Func<IPrintPageEnumerator>> factories) =>
         new(factories);
 
-    public static PrintDocument FromVisual(Visual visual, PrintPageSettings? settings = null)
+    /// <summary>Creates a single-content document. Layout hints on the content override <paramref name="settings"/>.</summary>
+    public static PrintDocument FromContent(IPrintContent content, PrintPageSettings? settings = null)
     {
-        ArgumentNullException.ThrowIfNull(visual);
-        if (!PrintLayoutHints.GetIsPrintable(visual))
+        ArgumentNullException.ThrowIfNull(content);
+        var hints = content.LayoutHints ?? PrintLayoutHints.Default;
+        if (!hints.IsPrintable)
         {
-            throw new InvalidOperationException("The visual is marked as non-printable via PrintLayoutHints.");
+            throw new InvalidOperationException("The content is marked as non-printable via PrintLayoutHints.");
         }
 
         var baseSettings = (settings ?? PrintPageSettings.Default).Clone();
-        var effectiveSettings = PrintLayoutHints.CreateSettings(visual, baseSettings);
-        var pageBreakAfter = PrintLayoutHints.GetIsPageBreakAfter(visual);
+        var effectiveSettings = hints.CreateSettings(baseSettings);
+        var pageBreakAfter = hints.IsPageBreakAfter;
         var list = new List<Func<IPrintPageEnumerator>>
         {
-            () => new VisualPrintPageEnumerator(visual, effectiveSettings, pageBreakAfter)
+            () => new ContentPrintPageEnumerator(content, effectiveSettings, pageBreakAfter)
         };
 
         return new PrintDocument(list);
@@ -281,15 +283,15 @@ public interface IPrintPageEnumerator : IDisposable
 
 public sealed class PrintPage
 {
-    public PrintPage(Visual visual, PrintPageSettings settings, bool isPageBreakAfter, PrintPageMetrics? metrics = null)
+    public PrintPage(IPrintContent content, PrintPageSettings settings, bool isPageBreakAfter, PrintPageMetrics? metrics = null)
     {
-        Visual = visual ?? throw new ArgumentNullException(nameof(visual));
+        Content = content ?? throw new ArgumentNullException(nameof(content));
         Settings = settings ?? throw new ArgumentNullException(nameof(settings));
         IsPageBreakAfter = isPageBreakAfter;
         Metrics = metrics;
     }
 
-    public Visual Visual { get; }
+    public IPrintContent Content { get; }
 
     public PrintPageSettings Settings { get; }
 
@@ -320,17 +322,17 @@ public sealed class PrintPageSettings
         };
 }
 
-internal sealed class VisualPrintPageEnumerator : IPrintPageEnumerator
+internal sealed class ContentPrintPageEnumerator : IPrintPageEnumerator
 {
-    private readonly Visual _visual;
+    private readonly IPrintContent _content;
     private readonly PrintPageSettings _settings;
     private readonly bool _pageBreakAfter;
     private bool _hasReturnedPage;
     private PrintPage? _currentPage;
 
-    public VisualPrintPageEnumerator(Visual visual, PrintPageSettings settings, bool pageBreakAfter)
+    public ContentPrintPageEnumerator(IPrintContent content, PrintPageSettings settings, bool pageBreakAfter)
     {
-        _visual = visual;
+        _content = content;
         _settings = settings;
         _pageBreakAfter = pageBreakAfter;
     }
@@ -361,8 +363,8 @@ internal sealed class VisualPrintPageEnumerator : IPrintPageEnumerator
 
     private PrintPage CreatePage()
     {
-        var metrics = PrintPageMetrics.Create(_visual, _settings);
-        return new PrintPage(_visual, _settings, _pageBreakAfter, metrics);
+        var metrics = PrintPageMetrics.Create(_content, _settings);
+        return new PrintPage(_content, _settings, _pageBreakAfter, metrics);
     }
 }
 

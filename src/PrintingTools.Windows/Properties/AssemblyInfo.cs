@@ -1,3 +1,3 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("PrintingTools.Tests")]
+[assembly: InternalsVisibleTo("PrintingTools.Windows.Tests")]

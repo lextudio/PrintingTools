@@ -7,14 +7,12 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsPackable>true</IsPackable>
     <PackageId>PrintingTools.Windows</PackageId>
-    <Description>Windows adapter for PrintingTools providing Win32 print queue integration, capability discovery, and XPS/PDF rendering.</Description>
-    <PackageTags>printing;windows;xps;avalonia</PackageTags>
+    <Description>Windows adapter for PrintingTools providing Win32 print queue integration, capability discovery, and XPS spool job submission. Rendering comes from the UI layer through IPrintRenderService.</Description>
+    <PackageTags>printing;windows;xps</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\PrintingTools.Core\PrintingTools.Core.csproj" />
-    <PackageReference Include="Avalonia.Skia" />
-    <PackageReference Include="SkiaSharp" />
   </ItemGroup>
 
 </Project>

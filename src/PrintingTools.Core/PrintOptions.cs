@@ -1,5 +1,5 @@
 using System;
-using Avalonia;
+using PrintingTools.Core.Geometry;
 
 namespace PrintingTools.Core;
 
@@ -20,7 +20,9 @@ public sealed class PrintOptions
     public bool UseManagedPdfExporter { get; set; }
 
     /// <summary>
-    /// When true, the adapter should prefer vector (PDF) rendering over raster surfaces where supported.
+    /// When true, previews also carry a vector (PDF) document produced by the render service, and adapters should
+    /// prefer vector output over raster surfaces where they support it. Spool submission uses whatever document
+    /// format the platform queue accepts (XPS on Windows, PDF over IPP on Linux and macOS).
     /// </summary>
     public bool UseVectorRenderer { get; set; }
 

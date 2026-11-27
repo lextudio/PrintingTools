@@ -1,5 +1,5 @@
 using System;
-using Avalonia;
+using PrintingTools.Core.Geometry;
 
 namespace PrintingTools.Core;
 
@@ -84,14 +84,14 @@ public sealed class PrintPageMetrics
     public Point ContentOffset { get; }
 
     /// <summary>
-    /// Creates metrics from the supplied visual and page settings.
+    /// Creates metrics from the supplied content and page settings.
     /// </summary>
-    public static PrintPageMetrics Create(Visual visual, PrintPageSettings settings, Vector? dpi = null)
+    public static PrintPageMetrics Create(IPrintContent content, PrintPageSettings settings, Vector? dpi = null)
     {
-        ArgumentNullException.ThrowIfNull(visual);
+        ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(settings);
 
-        var visualBounds = visual.Bounds;
+        var visualBounds = content.Bounds;
         var contentOffset = new Point();
 
         if (settings.SelectionBounds is { } selection && selection.Width > 0 && selection.Height > 0)
@@ -145,6 +145,17 @@ public sealed class PrintPageMetrics
             visualBounds,
             contentOffset);
     }
+
+    /// <summary>
+    /// Gets the transform from the content's own coordinates to page coordinates: shift the content (or its
+    /// selection) to the origin, scale by <see cref="ContentScale"/>, then move it to <see cref="ContentRect"/>.
+    /// Renderers also clip to <see cref="ContentRect"/>.
+    /// </summary>
+    public Matrix GetContentTransform() =>
+        Matrix.CreateTranslation(-VisualBounds.X, -VisualBounds.Y)
+        * Matrix.CreateTranslation(-ContentOffset.X, -ContentOffset.Y)
+        * Matrix.CreateScale(ContentScale, ContentScale)
+        * Matrix.CreateTranslation(ContentRect.X, ContentRect.Y);
 
     public PrintPageMetrics WithContentOffset(Point offset) =>
         new PrintPageMetrics(

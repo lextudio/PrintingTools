@@ -9,13 +9,10 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Media.Imaging;
+using PrintingTools.Core.Geometry;
 using PrintingTools.Core;
 using PrintingTools.Core.Rendering;
 using PrintingTools.Windows.Interop;
-using PrintingTools.Windows.Rendering;
 
 namespace PrintingTools.Windows;
 
@@ -28,8 +25,13 @@ internal sealed class Win32PrintAdapter : IPrintAdapter
     private static readonly Vector TargetPreviewDpi = new(144, 144);
     private const string DiagnosticsCategory = "Win32PrintAdapter";
 
-    private readonly SkiaVectorPageRenderer _vectorRenderer = new();
-    private readonly SkiaXpsExporter _xpsExporter = new();
+    private readonly IPrintRenderService? _renderService;
+
+    public Win32PrintAdapter(IPrintRenderService? renderService = null) => _renderService = renderService;
+
+    internal IPrintRenderService RequireRenderService() =>
+        _renderService ?? throw new InvalidOperationException(
+            "Printing and document export need an IPrintRenderService from the UI layer (for example PrintingTools.Wpf).");
 
     public Task<IReadOnlyList<PrinterInfo>> GetPrintersAsync(CancellationToken cancellationToken = default)
     {
@@ -144,14 +146,17 @@ internal sealed class Win32PrintAdapter : IPrintAdapter
         ArgumentNullException.ThrowIfNull(session);
         EnsureSupported();
 
+        // Previews always draw bitmaps, so a render service is mandatory here (fail with the documented
+        // InvalidOperationException rather than a null-argument error from deeper in the pipeline).
+        var renderService = RequireRenderService();
         var includeVector = session.Options.UseVectorRenderer;
         var preview = PrintPreviewModel.Create(
             session,
             TargetPreviewDpi,
             includeBitmaps: true,
             includeVectorDocument: includeVector,
-            vectorRenderer: includeVector ? _vectorRenderer : null,
-            cancellationToken);
+            renderService: renderService,
+            cancellationToken: cancellationToken);
 
         return Task.FromResult(preview);
     }
@@ -180,25 +185,11 @@ internal sealed class Win32PrintAdapter : IPrintAdapter
         }
 
         var options = session.Options;
-        var jobName = session.Description ?? options.JobName ?? "Avalonia Print Job";
-
-        IReadOnlyList<RenderTargetBitmap>? rasterBitmaps = null;
-        if (!options.UseVectorRenderer)
-        {
-            rasterBitmaps = PrintRenderPipeline.RenderBitmaps(pages, TargetPrintDpi, cancellationToken);
-        }
+        var jobName = session.Description ?? options.JobName ?? "Print Job";
 
         if (!string.IsNullOrWhiteSpace(options.PdfOutputPath))
         {
-            var path = Path.GetFullPath(options.PdfOutputPath);
-            if (Path.GetExtension(path).Equals(".xps", StringComparison.OrdinalIgnoreCase))
-            {
-                _xpsExporter.ExportXps(path, pages, rasterBitmaps);
-            }
-            else
-            {
-                _vectorRenderer.ExportPdf(path, pages);
-            }
+            ExportDocumentFile(RequireRenderService(), pages, options.PdfOutputPath, cancellationToken);
 
             if (!options.ShowPrintDialog)
             {
@@ -213,11 +204,12 @@ internal sealed class Win32PrintAdapter : IPrintAdapter
             return;
         }
 
-        var xpsBytes = _xpsExporter.CreateXpsBytes(pages, rasterBitmaps);
+        var xpsRenderService = RequireRenderService();
+        PrintRenderPipeline.EnsureRenderable(pages, xpsRenderService);
+        var xpsBytes = xpsRenderService.CreateXps(pages, cancellationToken);
         if (xpsBytes.Length == 0)
         {
             PrintDiagnostics.Report(DiagnosticsCategory, "Generated XPS payload is empty; aborting print.", context: new { session.Description });
-            DisposeBitmaps(rasterBitmaps);
             return;
         }
 
@@ -230,7 +222,6 @@ internal sealed class Win32PrintAdapter : IPrintAdapter
                 "Submitting XPS spool job failed.",
                 context: new { Printer = printerName, session.Description });
             session.NotifyJobEvent(PrintJobEventKind.Failed, $"Failed to submit print job '{jobName}' to '{printerName}'.");
-            DisposeBitmaps(rasterBitmaps);
             return;
         }
 
@@ -240,7 +231,38 @@ internal sealed class Win32PrintAdapter : IPrintAdapter
             _ = MonitorJobAsync(session, printerName, jobId, cancellationToken);
         }
 
-        DisposeBitmaps(rasterBitmaps);
+    }
+
+    /// <summary>
+    /// Writes the pages to <paramref name="outputPath"/> as XPS (<c>.xps</c>) or PDF (anything else), creating the
+    /// output directory when needed.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The render service produced an empty document.</exception>
+    internal static string ExportDocumentFile(
+        IPrintRenderService renderService,
+        IReadOnlyList<PrintPage> pages,
+        string outputPath,
+        CancellationToken cancellationToken)
+    {
+        PrintRenderPipeline.EnsureRenderable(pages, renderService);
+
+        var path = Path.GetFullPath(outputPath);
+        var isXps = Path.GetExtension(path).Equals(".xps", StringComparison.OrdinalIgnoreCase);
+        var document = isXps ? renderService.CreateXps(pages, cancellationToken) : renderService.CreatePdf(pages, cancellationToken);
+        if (document.Length == 0)
+        {
+            throw new InvalidOperationException(
+                $"The print render service produced an empty {(isXps ? "XPS" : "PDF")} document for '{path}'.");
+        }
+
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        File.WriteAllBytes(path, document);
+        return path;
     }
 
     private static PrinterInfo? FindDefaultPrinter(IReadOnlyList<PrinterInfo> printers)
@@ -847,19 +869,6 @@ internal sealed class Win32PrintAdapter : IPrintAdapter
         }
 
         return modified;
-    }
-
-    private static void DisposeBitmaps(IReadOnlyList<RenderTargetBitmap>? bitmaps)
-    {
-        if (bitmaps is null)
-        {
-            return;
-        }
-
-        foreach (var bitmap in bitmaps)
-        {
-            bitmap?.Dispose();
-        }
     }
 
     private static async Task MonitorJobAsync(PrintSession session, string printerName, uint jobId, CancellationToken cancellationToken)

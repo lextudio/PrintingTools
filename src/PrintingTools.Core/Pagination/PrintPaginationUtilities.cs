@@ -1,11 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Reflection;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Media;
-using Avalonia.VisualTree;
+using PrintingTools.Core.Geometry;
 using PrintingTools.Core.Rendering;
 
 namespace PrintingTools.Core.Pagination;
@@ -24,10 +20,10 @@ public static class PrintPaginationUtilities
         ArgumentNullException.ThrowIfNull(options);
 
         var normalizedPage = ApplyPageSetup(page, options);
-        var metrics = normalizedPage.Metrics ?? PrintPageMetrics.Create(normalizedPage.Visual, normalizedPage.Settings);
+        var metrics = normalizedPage.Metrics ?? PrintPageMetrics.Create(normalizedPage.Content, normalizedPage.Settings);
         var effectivePage = ReferenceEquals(metrics, normalizedPage.Metrics)
             ? normalizedPage
-            : new PrintPage(normalizedPage.Visual, normalizedPage.Settings, normalizedPage.IsPageBreakAfter, metrics);
+            : new PrintPage(normalizedPage.Content, normalizedPage.Settings, normalizedPage.IsPageBreakAfter, metrics);
 
         if (options.SelectionOnlyRequested)
         {
@@ -96,14 +92,14 @@ public static class PrintPaginationUtilities
 
     private static PrintPage ApplyPageSetup(PrintPage page, PrintOptions options)
     {
-        var visual = page.Visual;
+        var content = page.Content;
         var baseSettings = page.Settings ?? PrintPageSettings.Default;
         var pageSize = GetPageSize(options);
         var margins = GetBaseMargins(baseSettings, options);
 
         if (options.CenterHorizontally || options.CenterVertically)
         {
-            margins = ApplyCentering(margins, pageSize, baseSettings, visual, options);
+            margins = ApplyCentering(margins, pageSize, baseSettings, content, options);
         }
 
         var settings = new PrintPageSettings
@@ -114,8 +110,8 @@ public static class PrintPaginationUtilities
             SelectionBounds = baseSettings.SelectionBounds
         };
 
-        var metrics = PrintPageMetrics.Create(visual, settings);
-        return new PrintPage(page.Visual, settings, page.IsPageBreakAfter, metrics);
+        var metrics = PrintPageMetrics.Create(content, settings);
+        return new PrintPage(page.Content, settings, page.IsPageBreakAfter, metrics);
     }
 
     private static Size GetPageSize(PrintOptions options)
@@ -174,11 +170,11 @@ public static class PrintPaginationUtilities
         Thickness margins,
         Size pageSize,
         PrintPageSettings baseSettings,
-        Visual visual,
+        IPrintContent content,
         PrintOptions options)
     {
         var scale = baseSettings.Scale <= 0 ? 1d : baseSettings.Scale;
-        var visualSize = baseSettings.SelectionBounds?.Size ?? visual.Bounds.Size;
+        var visualSize = baseSettings.SelectionBounds?.Size ?? content.Bounds.Size;
         var adjustedMargins = margins;
 
         if (options.CenterHorizontally)
@@ -380,7 +376,7 @@ public static class PrintPaginationUtilities
 
         foreach (var page in pages)
         {
-            var baseMetrics = page.Metrics ?? PrintPageMetrics.Create(page.Visual, page.Settings);
+            var baseMetrics = page.Metrics ?? PrintPageMetrics.Create(page.Content, page.Settings);
             var contentRect = baseMetrics.ContentRect;
             if (contentRect.Width <= 0 || contentRect.Height <= 0)
             {
@@ -397,9 +393,7 @@ public static class PrintPaginationUtilities
             {
                 for (var column = 0; column < columns && tilesProduced < effectiveTiles; column++)
                 {
-                    var tileVisual = new PosterTileVisual(page, baseMetrics, row, column, rows, columns);
-                    tileVisual.Measure(baseMetrics.PageSize);
-                    tileVisual.Arrange(new Rect(baseMetrics.PageSize));
+                    var tileVisual = new PosterTileContent(page, baseMetrics, row, column, rows, columns);
 
                     var tileSettings = new PrintPageSettings
                     {
@@ -452,16 +446,7 @@ public static class PrintPaginationUtilities
     private static PrintPage CreateBlankPage(PrintOptions options)
     {
         var pageSize = GetPageSize(options);
-        var blank = new Border
-        {
-            Width = pageSize.Width,
-            Height = pageSize.Height,
-            Background = Brushes.White,
-            IsHitTestVisible = false
-        };
-
-        blank.Measure(pageSize);
-        blank.Arrange(new Rect(pageSize));
+        var blank = new BlankPageContent(pageSize);
 
         var settings = new PrintPageSettings
         {
@@ -498,7 +483,7 @@ public static class PrintPaginationUtilities
     private static NUpTile CreateTile(PrintPage page, Rect bounds)
     {
         var baseSettings = page.Settings ?? PrintPageSettings.Default;
-        var sourceMetrics = page.Metrics ?? PrintPageMetrics.Create(page.Visual, baseSettings);
+        var sourceMetrics = page.Metrics ?? PrintPageMetrics.Create(page.Content, baseSettings);
         var marginValue = Math.Min(DefaultTilePadding, Math.Min(bounds.Width, bounds.Height) / 6d);
         var tileMargins = new Thickness(marginValue);
 
@@ -511,7 +496,7 @@ public static class PrintPaginationUtilities
             SelectionBounds = baseSettings.SelectionBounds
         };
 
-        var tileMetrics = PrintPageMetrics.Create(page.Visual, tileSettings);
+        var tileMetrics = PrintPageMetrics.Create(page.Content, tileSettings);
         return new NUpTile(page, tileMetrics, bounds);
     }
 
@@ -523,12 +508,9 @@ public static class PrintPaginationUtilities
             Margins = new Thickness()
         };
 
-        var visual = new NUpCompositeVisual(sheetSize, tiles);
-        visual.Measure(sheetSize);
-        visual.Arrange(new Rect(sheetSize));
-
-        var metrics = PrintPageMetrics.Create(visual, compositeSettings);
-        return new PrintPage(visual, compositeSettings, isPageBreakAfter, metrics);
+        var content = new NUpSheetContent(sheetSize, tiles);
+        var metrics = PrintPageMetrics.Create(content, compositeSettings);
+        return new PrintPage(content, compositeSettings, isPageBreakAfter, metrics);
     }
 
     private static IReadOnlyList<(int row, int column)> BuildTileOrder(int rows, int columns, NUpPageOrder order)
@@ -581,172 +563,6 @@ public static class PrintPaginationUtilities
         return sequence;
     }
 
-    private readonly record struct NUpTile(PrintPage Page, PrintPageMetrics Metrics, Rect Bounds);
-
-    private sealed class NUpCompositeVisual : Control
-    {
-        private readonly IReadOnlyList<NUpTile> _tiles;
-        private readonly Size _sheetSize;
-
-        public NUpCompositeVisual(Size sheetSize, IReadOnlyList<NUpTile> tiles)
-        {
-            _sheetSize = sheetSize;
-            _tiles = tiles;
-            Width = sheetSize.Width;
-            Height = sheetSize.Height;
-            IsHitTestVisible = false;
-        }
-
-        public override void Render(DrawingContext context)
-        {
-            if (context is null)
-            {
-                throw new ArgumentNullException(nameof(context));
-            }
-
-            context.FillRectangle(Brushes.White, new Rect(_sheetSize));
-
-            foreach (var tile in _tiles)
-            {
-                using (context.PushTransform(Matrix.CreateTranslation(tile.Bounds.X, tile.Bounds.Y)))
-                using (context.PushClip(new Rect(tile.Bounds.Size)))
-                {
-                    PrintPageRenderer.RenderToDrawingContext(context, tile.Page, tile.Metrics);
-                }
-            }
-        }
-
-        protected override Size MeasureOverride(Size availableSize) => _sheetSize;
-
-        protected override Size ArrangeOverride(Size finalSize) => _sheetSize;
-    }
-
-    private sealed class PosterTileVisual : Control
-    {
-        private readonly PrintPage _sourcePage;
-        private readonly PrintPageMetrics _sourceMetrics;
-        private readonly int _row;
-        private readonly int _column;
-        private readonly int _rows;
-        private readonly int _columns;
-
-        public PosterTileVisual(PrintPage sourcePage, PrintPageMetrics sourceMetrics, int row, int column, int rows, int columns)
-        {
-            _sourcePage = sourcePage ?? throw new ArgumentNullException(nameof(sourcePage));
-            _sourceMetrics = sourceMetrics ?? throw new ArgumentNullException(nameof(sourceMetrics));
-            _row = row;
-            _column = column;
-            _rows = Math.Max(1, rows);
-            _columns = Math.Max(1, columns);
-
-            Width = sourceMetrics.PageSize.Width;
-            Height = sourceMetrics.PageSize.Height;
-            IsHitTestVisible = false;
-        }
-
-        public override void Render(DrawingContext context)
-        {
-            if (context is null)
-            {
-                throw new ArgumentNullException(nameof(context));
-            }
-
-            var pageSize = _sourceMetrics.PageSize;
-            context.FillRectangle(Brushes.White, new Rect(pageSize));
-
-            var contentRect = _sourceMetrics.ContentRect;
-            if (contentRect.Width <= 0 || contentRect.Height <= 0)
-            {
-                return;
-            }
-
-            var baseScale = _sourceMetrics.ContentScale <= 0 ? 1d : _sourceMetrics.ContentScale;
-            var tileWidthVisual = (contentRect.Width / baseScale) / _columns;
-            var tileHeightVisual = (contentRect.Height / baseScale) / _rows;
-
-            var offsetX = _sourceMetrics.ContentOffset.X + _column * tileWidthVisual;
-            var offsetY = _sourceMetrics.ContentOffset.Y + _row * tileHeightVisual;
-
-            var scaleX = baseScale * _columns;
-            var scaleY = baseScale * _rows;
-
-            using (context.PushTransform(Matrix.CreateTranslation(contentRect.X, contentRect.Y)))
-            using (context.PushClip(new Rect(contentRect.Size)))
-            using (context.PushTransform(Matrix.CreateScale(scaleX, scaleY)))
-            using (context.PushTransform(Matrix.CreateTranslation(-offsetX, -offsetY)))
-            using (context.PushTransform(Matrix.CreateTranslation(-_sourceMetrics.VisualBounds.X, -_sourceMetrics.VisualBounds.Y)))
-            {
-                PosterTileVisualRenderer.Render(_sourcePage.Visual, context);
-            }
-        }
-    }
-
-    private static class PosterTileVisualRenderer
-    {
-        private static readonly MethodInfo? ImmediateRendererRenderMethod =
-            Type.GetType("Avalonia.Rendering.ImmediateRenderer, Avalonia.Base", throwOnError: false)
-                ?.GetMethod(
-                    "Render",
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
-                    binder: null,
-                    new[] { typeof(Visual), typeof(DrawingContext) },
-                    modifiers: null);
-
-        public static void Render(Visual visual, DrawingContext context)
-        {
-            ArgumentNullException.ThrowIfNull(visual);
-            ArgumentNullException.ThrowIfNull(context);
-
-            if (ImmediateRendererRenderMethod is { } method)
-            {
-                method.Invoke(null, new object[] { visual, context });
-                return;
-            }
-
-            RenderVisualTree(context, visual);
-        }
-
-        private static void RenderVisualTree(DrawingContext context, Visual visual)
-        {
-            if (!visual.IsVisible || visual.Opacity <= 0)
-            {
-                return;
-            }
-
-            var bounds = visual.Bounds;
-            var translation = Matrix.CreateTranslation(bounds.Position);
-            var renderTransformMatrix = Matrix.Identity;
-
-            if (visual.HasMirrorTransform)
-            {
-                var mirrorMatrix = new Matrix(-1.0, 0.0, 0.0, 1.0, bounds.Width, 0);
-                renderTransformMatrix = mirrorMatrix * renderTransformMatrix;
-            }
-
-            if (visual.RenderTransform is { } renderTransform)
-            {
-                var origin = visual.RenderTransformOrigin.ToPixels(bounds.Size);
-                var offset = Matrix.CreateTranslation(origin);
-                var finalTransform = (-offset) * renderTransform.Value * offset;
-                renderTransformMatrix = finalTransform * renderTransformMatrix;
-            }
-
-            var combinedTransform = renderTransformMatrix * translation;
-
-            using var transformState = context.PushTransform(combinedTransform);
-            using var opacityState = context.PushOpacity(visual.Opacity);
-            using var clipBoundsState = visual.ClipToBounds ? context.PushClip(new Rect(bounds.Size)) : default;
-            using var clipGeometryState = visual.Clip is { } clipGeometry ? context.PushGeometryClip(clipGeometry) : default;
-            using var opacityMaskState = visual.OpacityMask is { } opacityMask ? context.PushOpacityMask(opacityMask, new Rect(bounds.Size)) : default;
-
-            visual.Render(context);
-
-            foreach (var child in visual.GetVisualChildren())
-            {
-                RenderVisualTree(context, child);
-            }
-        }
-    }
 
     private static IEnumerable<PrintPage> ExpandWithMetrics(PrintPage page, PrintPageMetrics metrics)
     {
@@ -786,7 +602,7 @@ public static class PrintPaginationUtilities
 
             var isLast = index == pageCount - 1;
             yield return new PrintPage(
-                page.Visual,
+                page.Content,
                 page.Settings,
                 isLast ? basePageBreak : false,
                 sliceMetrics);
@@ -800,12 +616,12 @@ public static class PrintPaginationUtilities
             return page;
         }
 
-        return new PrintPage(page.Visual, page.Settings, page.IsPageBreakAfter, metrics);
+        return new PrintPage(page.Content, page.Settings, page.IsPageBreakAfter, metrics);
     }
 
     private static (PrintPage page, PrintPageMetrics metrics)? TrimToSelection(PrintPage page, PrintPageMetrics metrics)
     {
-        var selection = page.Settings.SelectionBounds ?? CollectSelectionBounds(page.Visual);
+        var selection = page.Settings.SelectionBounds ?? CollectSelectionBounds(page.Content);
         if (selection is null || selection.Value.Width <= 0 || selection.Value.Height <= 0)
         {
             return null;
@@ -820,20 +636,23 @@ public static class PrintPaginationUtilities
         };
 
         var trimmedMetrics = metrics.WithSelection(selection.Value);
-        var trimmedPage = new PrintPage(page.Visual, trimmedSettings, page.IsPageBreakAfter, trimmedMetrics);
+        var trimmedPage = new PrintPage(page.Content, trimmedSettings, page.IsPageBreakAfter, trimmedMetrics);
         return (trimmedPage, trimmedMetrics);
     }
 
-    private static Rect? CollectSelectionBounds(Visual visual)
+    private static Rect? CollectSelectionBounds(IPrintContent content)
     {
-        Rect? union = NormalizeSelectionRect(PrintLayoutHints.GetSelectionBounds(visual));
+        Rect? union = NormalizeSelectionRect(content.LayoutHints?.SelectionBounds);
 
-        foreach (var descendant in visual.GetVisualDescendants())
+        if (content is IPrintContentInspector inspector)
         {
-            var candidate = NormalizeSelectionRect(PrintLayoutHints.GetSelectionBounds(descendant));
-            if (candidate is { } rect)
+            foreach (var descendantBounds in inspector.EnumerateDescendantSelectionBounds())
             {
-                union = union is null ? rect : Union(union.Value, rect);
+                var candidate = NormalizeSelectionRect(descendantBounds);
+                if (candidate is { } rect)
+                {
+                    union = union is null ? rect : Union(union.Value, rect);
+                }
             }
         }
 

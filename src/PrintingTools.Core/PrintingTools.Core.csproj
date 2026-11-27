@@ -6,12 +6,8 @@
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
     <PackageId>PrintingTools.Core</PackageId>
-    <Description>Core cross-platform services for PrintingTools, including print sessions, pagination, diagnostics, and option models.</Description>
-    <PackageTags>printing;avalonia;cross-platform;pagination</PackageTags>
+    <Description>UI-framework-neutral core of PrintingTools: print sessions, content model, pagination, geometry, diagnostics, and option models. No Avalonia or Skia dependency.</Description>
+    <PackageTags>printing;cross-platform;pagination</PackageTags>
   </PropertyGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Avalonia" />
-  </ItemGroup>
 
 </Project>

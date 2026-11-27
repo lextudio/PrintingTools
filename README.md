@@ -1,5 +1,9 @@
 # PrintingTools
 
+> **lextudio fork.** This fork makes `PrintingTools.Core` UI-framework neutral (no Avalonia or Skia) and is being
+> ported to WPF for LibreWPF's `System.Printing`. See [PORTING.md](PORTING.md) for the layers, what is done, and what
+> was removed. The rest of this README describes upstream and is not yet updated.
+
 Cross-platform .NET 10 printing toolkit for applications that need consistent print dialogs, previews, pagination, and job submission across Windows, macOS, and Linux.
 
 [![CI](https://github.com/wieslawsoltes/PrintingTools/actions/workflows/ci.yml/badge.svg)](https://github.com/wieslawsoltes/PrintingTools/actions/workflows/ci.yml)
