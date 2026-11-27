@@ -40,4 +40,12 @@
     <Copy SourceFiles="@(_ProbeFile)" DestinationFolder="$(OutDir)probe" />
   </Target>
 
+  <!-- ProGPU loads libwgpu_native from <app base>/runtimes/<rid>/native; take the one LibreWPF's ProGPU build produced. -->
+  <Target Name="CopyWgpuNative" AfterTargets="Build" Condition="'$(LibreWpfRoot)' != ''">
+    <ItemGroup>
+      <_WgpuNative Include="$(LibreWpfRoot)external/ProGPU/src/*/bin/*/net10.0/runtimes/$(NETCoreSdkRuntimeIdentifier)/native/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WgpuNative)" DestinationFolder="$(OutDir)runtimes/$(NETCoreSdkRuntimeIdentifier)/native" SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>

@@ -55,7 +55,59 @@ public class RuntimeTests
         Assert.Contains(names, n => n.EndsWith(".fdoc", StringComparison.OrdinalIgnoreCase));
     }
 
-    [Fact(Skip = "Blocked in LibreWPF: RenderTargetBitmap still calls the native wpfgfx_cor3 (MILFactory2.CreateFactory), which does not exist on macOS/Linux, even after ProGpuWpfNativeMediaServices.Initialize(); it needs a managed implementation over ProGPU.")]
+    [Fact]
+    public void BitmapContainsTheRenderedVisualOnAWhitePage()
+    {
+        var (width, height, pixels) = AlcHost.Call<Tuple<int, int, byte[]>>("Bitmap").ToValueTuple();
+        Assert.Equal((200, 200), (width, height));
+
+        // BGRA, premultiplied. The page is 200x200 and the red square covers its top-left 100x100.
+        (byte B, byte G, byte R, byte A) At(int x, int y)
+        {
+            var i = ((y * width) + x) * 4;
+            return (pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]);
+        }
+
+        var red = ((byte)0, (byte)0, (byte)255, (byte)255);
+        var white = ((byte)255, (byte)255, (byte)255, (byte)255);
+        foreach (var (x, y) in new[] { (2, 2), (97, 2), (2, 97), (97, 97), (50, 50) })
+        {
+            Assert.Equal(red, At(x, y)); // the whole 100x100 square, corners included
+        }
+
+        foreach (var (x, y) in new[] { (102, 2), (102, 102), (2, 102), (150, 150), (197, 197), (150, 50) })
+        {
+            Assert.Equal(white, At(x, y)); // everything outside it is the white page
+        }
+    }
+
+    [Fact]
+    public void RenderTargetBitmapRendersScalesAndClears() =>
+        // inside: opaque red (BGRA); outside: transparent; 192 dpi doubles the pixels per logical unit; Clear() empties it.
+        Assert.Equal("0,0,255,255|0,0,0,0|0,0,255,255|0,0,0,0", AlcHost.Call<string>("RenderTargetBitmapBasics"));
+
+    [Fact]
+    public void RenderTargetBitmapScalesExactlyOnEachAxis() =>
+        // 144 dpi: pixel 59 is the last covered one, 60 is empty, on both axes. 96x192 dpi: 50 wide (x=49 covered, x=50 not,
+        // also on the last row) and 100 tall (the last row is covered).
+        Assert.Equal(
+            "0,0,255,255|0,0,0,0|0,0,255,255|0,0,0,0|0,0,255,255|0,0,0,0|0,0,255,255|0,0,0,0",
+            AlcHost.Call<string>("RenderTargetBitmapScalesExactlyPerAxis"));
+
+    [Fact]
+    public void RenderTargetBitmapRepeatedRendersLeaveNoRemnants() =>
+        Assert.Equal("0,0,255,255|255,0,0,255|0,0,0,0", AlcHost.Call<string>("RenderTargetBitmapRepeatedRendersAreIndependent"));
+
+    [Fact]
+    public void RenderTargetBitmapRenderCompositesOverExistingPixels() =>
+        // 50% blue over opaque red, premultiplied: B = 128, R = 255 - 128 = 127... A stays opaque.
+        Assert.Equal("128,0,127,255", AlcHost.Call<string>("RenderTargetBitmapComposites"));
+
+    [Fact]
+    public void RenderTargetBitmapCloneIsIndependent() =>
+        Assert.Equal("True|True", AlcHost.Call<string>("RenderTargetBitmapClones"));
+
+    [Fact]
     public void PdfIsWrittenForEveryPage()
     {
         var pdf = AlcHost.Call<byte[]>("Pdf", 2);
@@ -63,5 +115,6 @@ public class RuntimeTests
 
         Assert.StartsWith("%PDF-1.4", text);
         Assert.Contains("/Count 2", text);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(text, @"/Type /Page /Parent").Count); // one page object per page
     }
 }

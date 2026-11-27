@@ -44,21 +44,17 @@ internal sealed class AlcHost : AssemblyLoadContext
                     !file.Contains("/ref/", StringComparison.Ordinal) && !file.Contains("-ref/", StringComparison.Ordinal) &&
                     !file.Contains("net10.0-windows", StringComparison.Ordinal) && !file.Contains("/runtimes/", StringComparison.Ordinal))
                 {
-                    _index.TryAdd(Path.GetFileNameWithoutExtension(file), file);
+                    AddNewest(Path.GetFileNameWithoutExtension(file), file);
                 }
             }
         }
 
         // Several projects build a System.Printing.dll (reference assembly, empty stub, managed implementation); the
         // managed implementation is the one under test.
-        foreach (var config in new[] { "Release", "Debug" })
+        var managed = Newest(Path.Combine(_libreWpfRoot, "artifacts", "bin", "System.Printing.Managed"), "System.Printing");
+        if (managed is not null)
         {
-            var managed = Path.Combine(_libreWpfRoot, "artifacts", "bin", "System.Printing.Managed", config, "net10.0", "System.Printing.dll");
-            if (File.Exists(managed))
-            {
-                _index["System.Printing"] = managed;
-                break;
-            }
+            _index["System.Printing"] = managed;
         }
 
         _probe = LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, "probe", "PrintingTools.Wpf.RuntimeProbe.dll"));
@@ -79,6 +75,22 @@ internal sealed class AlcHost : AssemblyLoadContext
         }
     }
 
+    /// <summary>The most recently built of <c>&lt;dir&gt;/Release|Debug/net10.0/&lt;name&gt;.dll</c> (a stale Release build must not hide a fresh Debug one).</summary>
+    private static string? Newest(string dir, string name) =>
+        new[] { "Release", "Debug" }
+            .Select(config => Path.Combine(dir, config, "net10.0", name + ".dll"))
+            .Where(File.Exists)
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .FirstOrDefault();
+
+    private void AddNewest(string name, string file)
+    {
+        if (!_index.TryGetValue(name, out var existing) || File.GetLastWriteTimeUtc(file) > File.GetLastWriteTimeUtc(existing))
+        {
+            _index[name] = file;
+        }
+    }
+
     protected override Assembly? Load(AssemblyName name)
     {
         if (name.Name is null || name.Name == "PrintingTools.Core")
@@ -95,13 +107,10 @@ internal sealed class AlcHost : AssemblyLoadContext
         if (!_index.ContainsKey(name.Name) || name.Name != "System.Printing")
         {
             // The real assembly sits at artifacts/bin/<name>/<config>/net10.0; the scan below could pick a cycle-breaker stub.
-            foreach (var config in new[] { "Release", "Debug" })
+            var exact = Newest(Path.Combine(_libreWpfRoot, "artifacts", "bin", name.Name), name.Name);
+            if (exact is not null)
             {
-                var exact = Path.Combine(_libreWpfRoot, "artifacts", "bin", name.Name, config, "net10.0", name.Name + ".dll");
-                if (File.Exists(exact))
-                {
-                    return LoadFromAssemblyPath(exact);
-                }
+                return LoadFromAssemblyPath(exact);
             }
         }
 

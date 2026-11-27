@@ -135,6 +135,112 @@ public static class Probe
         return Flatten(expected).Concat(BrushTransforms(page)).ToArray();
     }
 
+    // ---- RenderTargetBitmap (LibreWPF's portable implementation) --------------------------------------------
+
+    private static byte[] Pixels(System.Windows.Media.Imaging.BitmapSource bitmap)
+    {
+        var pixels = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
+        bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
+        return pixels;
+    }
+
+    private static string Px(byte[] pixels, int width, int x, int y)
+    {
+        var i = ((y * width) + x) * 4;
+        return $"{pixels[i]},{pixels[i + 1]},{pixels[i + 2]},{pixels[i + 3]}";
+    }
+
+    private static DrawingVisual Filled(Color color, double size)
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(new SolidColorBrush(color), null, new Rect(0, 0, size, size));
+        }
+
+        return visual;
+    }
+
+    /// <summary>
+    /// "a|b|c|d" BGRA pixels: a = inside a 50x50 square rendered into 100x100 at 96 dpi, b = outside it (transparent),
+    /// c = a 50x50 square rendered at 192 dpi covers the whole 100x100 bitmap, d = after Clear().
+    /// </summary>
+    public static string RenderTargetBitmapBasics()
+    {
+        var plain = new System.Windows.Media.Imaging.RenderTargetBitmap(100, 100, 96, 96, PixelFormats.Pbgra32);
+        plain.Render(Filled(Colors.Red, 50));
+        var p = Pixels(plain);
+
+        var scaled = new System.Windows.Media.Imaging.RenderTargetBitmap(100, 100, 192, 192, PixelFormats.Pbgra32);
+        scaled.Render(Filled(Colors.Red, 50));
+        var s = Pixels(scaled);
+
+        plain.Clear();
+        var c = Pixels(plain);
+
+        return string.Join("|", Px(p, 100, 25, 25), Px(p, 100, 75, 75), Px(s, 100, 90, 90), Px(c, 100, 25, 25));
+    }
+
+    /// <summary>
+    /// Exact scale on each axis: a 40x40 logical square in a 101x101 bitmap at 144 dpi (1.5 px per unit) is exactly 60x60
+    /// pixels, so pixel 59 is fully covered and pixel 60 is empty (a rounded-up logical size would blur that edge); with
+    /// dpiX 96 and dpiY 192 a 50x50 logical square is 50 pixels wide and 100 tall.
+    /// </summary>
+    public static string RenderTargetBitmapScalesExactlyPerAxis()
+    {
+        var fractional = new System.Windows.Media.Imaging.RenderTargetBitmap(101, 101, 144, 144, PixelFormats.Pbgra32);
+        fractional.Render(Filled(Colors.Red, 40));
+        var f = Pixels(fractional);
+
+        var anisotropic = new System.Windows.Media.Imaging.RenderTargetBitmap(100, 100, 96, 192, PixelFormats.Pbgra32);
+        anisotropic.Render(Filled(Colors.Red, 50));
+        var a = Pixels(anisotropic);
+
+        return string.Join("|", Px(f, 101, 59, 10), Px(f, 101, 60, 10), Px(f, 101, 10, 59), Px(f, 101, 10, 60),
+            Px(a, 100, 49, 99), Px(a, 100, 50, 50), Px(a, 100, 25, 99), Px(a, 100, 50, 99));
+    }
+
+    /// <summary>
+    /// Repeated renders on the shared headless device stay independent: a red square, then a blue one on a new bitmap, then
+    /// a bitmap of a visual that draws nothing must not show remnants of the earlier scenes.
+    /// </summary>
+    public static string RenderTargetBitmapRepeatedRendersAreIndependent()
+    {
+        string One(Visual visual)
+        {
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(20, 20, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            return Px(Pixels(bitmap), 20, 10, 10);
+        }
+
+        var empty = new DrawingVisual();
+        using (empty.RenderOpen())
+        {
+        }
+
+        return string.Join("|", One(Filled(Colors.Red, 20)), One(Filled(Colors.Blue, 20)), One(empty));
+    }
+
+    /// <summary>Opaque red, then 50% blue rendered over it: the "over" operator on premultiplied BGRA.</summary>
+    public static string RenderTargetBitmapComposites()
+    {
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(20, 20, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(Filled(Colors.Red, 20));
+        bitmap.Render(Filled(Color.FromArgb(128, 0, 0, 255), 20));
+        return Px(Pixels(bitmap), 20, 10, 10);
+    }
+
+    /// <summary>"cloneEqual|independent": a clone has the same pixels and is independent of the source afterwards.</summary>
+    public static string RenderTargetBitmapClones()
+    {
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(10, 10, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(Filled(Colors.Red, 10));
+        var clone = bitmap.Clone();
+        var equal = Pixels(bitmap).SequenceEqual(Pixels(clone));
+        bitmap.Clear();
+        return $"{equal}|{Pixels(clone).Any(b => b != 0)}";
+    }
+
     public static byte[] Pdf(int pages) =>
         new WpfRenderService { PdfDpi = 96 }.CreatePdf(Enumerable.Range(0, pages).Select(_ => Page(Square(Colors.Red))).ToList());
 
