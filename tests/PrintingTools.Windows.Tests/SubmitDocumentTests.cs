@@ -81,11 +81,9 @@ public class SubmitDocumentTests
             var last = await end.Task.WaitAsync(timeout.Token);
             Assert.True(last.Kind == PrintJobEventKind.Completed, last.Message);
 
-            var pdf = System.Text.Encoding.Latin1.GetString(await ReadOutputAsync(output, timeout.Token));
-            var box = System.Text.RegularExpressions.Regex.Match(pdf, @"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)");
-            Assert.True(box.Success, "The PDF has no readable page size.");
-            Assert.Equal(419.5, double.Parse(box.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), 2d);
-            Assert.Equal(595.3, double.Parse(box.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture), 2d);
+            var (width, height) = PdfPageSize.Read(await ReadOutputAsync(output, timeout.Token));
+            Assert.Equal(419.5, width, 2d);
+            Assert.Equal(595.3, height, 2d);
         }
         finally
         {
@@ -97,7 +95,7 @@ public class SubmitDocumentTests
     {
         // The spooler writes the file after the job has been handed over, and keeps it open until it is complete.
         var pdf = Array.Empty<byte>();
-        while (pdf.Length == 0)
+        while (pdf.AsSpan().LastIndexOf("%%EOF"u8) < 0)
         {
             await Task.Delay(100, cancellationToken);
             try
