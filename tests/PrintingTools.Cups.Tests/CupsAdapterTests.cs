@@ -550,4 +550,16 @@ public class CupsAdapterTests
         var request = Assert.Single(server.Requests, r => r.Operation == (ushort)IppOperation.GetJobs);
         Assert.Equal("not-completed", request.Message.Group(IppTag.OperationAttributes)!.GetString("which-jobs"));
     }
+
+    [Fact]
+    public async Task JobQueriesNameTheUserSoThatCupsShowsTheirJobNames()
+    {
+        using var server = new FakeCupsServer(jobState: 5);
+        await Adapter(server).GetJobsAsync("office");
+        await Adapter(server).GetJobAsync("office", 7);
+
+        var queries = server.Requests.Where(r => r.Operation is (ushort)IppOperation.GetJobs or (ushort)IppOperation.GetJobAttributes).ToList();
+        Assert.Equal(2, queries.Count);
+        Assert.All(queries, q => Assert.Equal(Environment.UserName, q.Message.Group(IppTag.OperationAttributes)!.GetString("requesting-user-name")));
+    }
 }

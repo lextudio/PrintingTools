@@ -45,7 +45,9 @@ public class RealCupsTests
         Assert.True(result == PrintJobEventKind.Completed, string.Join(Environment.NewLine, events));
 
         var jobs = await adapter.GetJobsAsync(new PrinterId(queue), includeCompleted: true, timeout.Token);
-        Assert.Contains(jobs, j => j.Name == "PrintingTools test" && j.State == PrintJobState.Completed);
+        var job = Assert.Single(jobs, j => j.Name == "PrintingTools test" && j.State == PrintJobState.Completed);
+        Assert.Equal(Environment.UserName, job.User);
+        Assert.Equal("PrintingTools test", (await adapter.GetJobAsync(new PrinterId(queue), job.Id, timeout.Token))?.Name);
 
         var received = Assert.Single(Directory.GetFiles(spool).Except(before));
         Assert.True((await File.ReadAllBytesAsync(received, timeout.Token)).AsSpan().StartsWith("%PDF-"u8), $"'{received}' is not a PDF file.");

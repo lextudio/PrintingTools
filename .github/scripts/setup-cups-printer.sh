@@ -33,6 +33,15 @@ if [[ -z "${ready:-}" ]]; then
   exit 1
 fi
 
-sudo lpadmin -p "$queue" -E -v "$uri" -m everywhere
+# cupsctl restarts the server, which may not accept requests yet.
+for attempt in $(seq 10); do
+  if sudo lpadmin -p "$queue" -E -v "$uri" -m everywhere; then
+    break
+  fi
+  if [[ "$attempt" == 10 ]]; then
+    exit 1
+  fi
+  sleep 2
+done
 lpoptions -d "$queue"
 lpstat -t

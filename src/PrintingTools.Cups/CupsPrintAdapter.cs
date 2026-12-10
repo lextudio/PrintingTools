@@ -76,6 +76,7 @@ public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter, I
     {
         var printerName = printerId.Value;
         var request = _client.CreateRequest(IppOperation.GetJobs, _client.GetPrinterUri(printerName));
+        AddRequestingUser(request);
         request.Groups[0].Attributes.Add(new IppAttribute(
             "which-jobs", IppTag.Keyword, IppValue.FromString(includeCompleted ? "all" : "not-completed", IppTag.Keyword)));
         AddRequestedAttributes(request, JobAttributes);
@@ -95,6 +96,7 @@ public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter, I
         var printerName = printerId.Value;
         var request = _client.CreateRequest(IppOperation.GetJobAttributes, _client.GetPrinterUri(printerName));
         request.Groups[0].Attributes.Add(new IppAttribute("job-id", IppTag.Integer, IppValue.FromInteger(jobId)));
+        AddRequestingUser(request);
         AddRequestedAttributes(request, JobAttributes);
         IppMessage response;
         try
@@ -118,8 +120,7 @@ public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter, I
         var request = _client.CreateRequest(IppOperation.CancelJob, _client.GetPrinterUri(printerName));
         request.Groups[0].Attributes.Add(new IppAttribute("job-id", IppTag.Integer, IppValue.FromInteger(jobId)));
         // CUPS checks that the requesting user owns the job; Print-Job set the same name.
-        request.Groups[0].Attributes.Add(new IppAttribute("requesting-user-name", IppTag.NameWithoutLanguage,
-            IppValue.FromString(Environment.UserName, IppTag.NameWithoutLanguage)));
+        AddRequestingUser(request);
         // SendAsync throws IppException for a non-success status, so a refused cancel surfaces there.
         await _client.SendToPrinterAsync(request, printerName, cancellationToken).ConfigureAwait(false);
     }
@@ -420,10 +421,17 @@ public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter, I
         request.Groups[0].Attributes.Add(new IppAttribute("requested-attributes", IppTag.Keyword, values));
     }
 
-    private static void AddJobOperationAttributes(IppMessage request, string jobName, string documentFormat)
-    {
+    /// <summary>
+    /// Says who is asking. CUPS hides the name and owner of a job from everyone but its owner, so without this not even the
+    /// user's own jobs have names.
+    /// </summary>
+    private static void AddRequestingUser(IppMessage request) =>
         request.Groups[0].Attributes.Add(new IppAttribute("requesting-user-name", IppTag.NameWithoutLanguage,
             IppValue.FromString(Environment.UserName, IppTag.NameWithoutLanguage)));
+
+    private static void AddJobOperationAttributes(IppMessage request, string jobName, string documentFormat)
+    {
+        AddRequestingUser(request);
         request.Groups[0].Attributes.Add(new IppAttribute("job-name", IppTag.NameWithoutLanguage, IppValue.FromString(jobName, IppTag.NameWithoutLanguage)));
         request.Groups[0].Attributes.Add(new IppAttribute("document-format", IppTag.MimeMediaType, IppValue.FromString(documentFormat, IppTag.MimeMediaType)));
     }
