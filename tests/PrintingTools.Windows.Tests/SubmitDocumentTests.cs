@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using PrintingTools.Core;
 using PrintingTools.Documents;
 using PrintingTools.Windows.Interop;
@@ -22,34 +23,61 @@ public class SubmitDocumentTests
     }
 
     /// <summary>
-    /// Sends a console-made document through the real spooler and a driver that does not take XPS, into a file. Does nothing
-    /// where Windows or that printer is missing.
+    /// Sends a console-made document through the real spooler and a driver that does not take XPS, into a file.
     /// </summary>
-    [Fact]
+    [PdfPrinterFact]
+    [SupportedOSPlatform("windows")]
     public async Task WindowsConvertsTheXpsForTheDriver()
     {
-        const string printer = "Microsoft Print to PDF";
-        if (!OperatingSystem.IsWindows() || (await new Win32PrintAdapter().GetPrintersAsync()).All(p => p.Name != printer))
-        {
-            return;
-        }
-
         var output = Path.Combine(Path.GetTempPath(), "pt-" + Guid.NewGuid().ToString("N") + ".pdf");
         try
         {
             var xps = new ReportDocument().AddHeading("Console").AddParagraph("Printed without a UI framework.").ToXps();
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
-            await XpsPrintJob.SubmitAsync(printer, "PrintingTools test", xps, output, timeout.Token);
+            await XpsPrintJob.SubmitAsync(PdfPrinterFactAttribute.Printer, "PrintingTools test", xps, output, timeout.Token);
 
-            // The spooler writes the file after the job has been handed over.
-            while (!File.Exists(output) || new FileInfo(output).Length == 0)
+            // The spooler writes the file after the job has been handed over, and keeps it open until it is complete.
+            var pdf = Array.Empty<byte>();
+            while (pdf.Length == 0)
             {
                 await Task.Delay(100, timeout.Token);
+                try
+                {
+                    pdf = await File.ReadAllBytesAsync(output, timeout.Token);
+                }
+                catch (IOException)
+                {
+                    // not there yet, or still being written
+                }
             }
+
+            Assert.True(pdf.AsSpan().StartsWith("%PDF-"u8), "The driver did not write a PDF file.");
         }
         finally
         {
             File.Delete(output);
         }
     }
+}
+
+/// <summary>
+/// A test that needs Windows and its PDF printer, and is reported as skipped without them. CI sets
+/// <c>PRINTINGTOOLS_REQUIRE_PDF_PRINTER</c> so that a missing printer fails the test there instead.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class PdfPrinterFactAttribute : FactAttribute
+{
+    public const string Printer = "Microsoft Print to PDF";
+
+    public PdfPrinterFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("PRINTINGTOOLS_REQUIRE_PDF_PRINTER") != "1" && !HasPrinter())
+        {
+            Skip = $"Needs Windows with the '{Printer}' printer.";
+        }
+    }
+
+    private static bool HasPrinter() =>
+        OperatingSystem.IsWindows()
+        && new Win32PrintAdapter().GetPrintersAsync().GetAwaiter().GetResult().Any(p => string.Equals(p.Name, Printer, StringComparison.OrdinalIgnoreCase));
 }

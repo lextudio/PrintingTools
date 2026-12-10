@@ -58,7 +58,26 @@ jobs:
           dotnet test tests/PrintingTools.Documents.Tests/PrintingTools.Documents.Tests.csproj -c Release --no-build
           --logger "trx;LogFileName=documents.trx" --results-directory test-results
 
+      # The Windows adapter tests print through the real spooler, so the runner needs a printer that writes to a file.
+      - name: Set up the PDF printer
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = 'Microsoft Print to PDF'
+          Start-Service Spooler
+          if (-not (Get-Printer | Where-Object Name -eq $name)) {
+            Enable-WindowsOptionalFeature -Online -NoRestart -FeatureName Printing-PrintToPDFServices-Features | Out-Null
+          }
+          if (-not (Get-Printer | Where-Object Name -eq $name)) {
+            Add-PrinterDriver -Name $name
+            Add-Printer -Name $name -DriverName $name -PortName 'PORTPROMPT:'
+          }
+          Get-Printer -Name $name | Format-List Name, DriverName, PortName, PrinterStatus
+
       - name: Test Windows adapter
+        env:
+          PRINTINGTOOLS_REQUIRE_PDF_PRINTER: ${{ runner.os == 'Windows' && '1' || '' }}
         run: >
           dotnet test tests/PrintingTools.Windows.Tests/PrintingTools.Windows.Tests.csproj -c Release --no-build
           --logger "trx;LogFileName=windows.trx" --results-directory test-results
