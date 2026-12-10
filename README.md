@@ -28,7 +28,8 @@ Layer-by-layer progress, removed pieces, and known gaps:
 
 The NuGet package ids are these names with the prefix `LeXtudio.`, for example `LeXtudio.PrintingTools.Core`, because the
 `PrintingTools.*` ids on nuget.org belong to upstream. Assemblies and namespaces keep the names in the table. The packages
-are not on nuget.org yet.
+are on [GitHub Packages](https://github.com/orgs/lextudio/packages?repo_name=PrintingTools), which needs a GitHub token even for public
+packages, and not on nuget.org yet.
 
 Nothing has been checked on a physical printer yet.
 
@@ -115,8 +116,9 @@ The WPF layer is not built there: it needs a LibreWPF checkout with `artifacts/r
 build until a runner can provision one.
 
 [`release.yml`](https://github.com/lextudio/PrintingTools/blob/openavalon/.github/workflows/release.yml) runs for `v*`
-tags and on demand: it builds, tests, packs the same four projects with the tag version, and attaches the
-packages to the GitHub release. It does not publish to NuGet.
+tags and on demand: it builds, tests, packs the same four projects and publishes them to GitHub Packages. A tag
+gives the version and also gets a GitHub release with the packages; a manual run asks for the version. It does not publish to
+nuget.org.
 
 ## Using it
 

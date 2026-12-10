@@ -8,8 +8,10 @@ repository as the submodule `external/PrintingTools`.
 
 - Work ships from `openavalon`, the default branch. `main` mirrors upstream (`wieslawsoltes/PrintingTools`) and has none of the fork's code or
   documentation.
-- Push only when the user explicitly asks. Every push runs CI; a `v*` tag also creates a GitHub release.
-- Nothing is published to NuGet yet. Package ids are `LeXtudio.PrintingTools.*`, because the `PrintingTools.*` ids there belong to
+- Push only when the user explicitly asks. Every push runs CI; a `v*` tag also publishes the packages and creates a GitHub
+  release.
+- `release.yml` publishes to GitHub Packages. Run it only when the user explicitly asks, with a version that was never published.
+  Nothing is on nuget.org yet. Package ids are `LeXtudio.PrintingTools.*`, because the `PrintingTools.*` ids there belong to
   upstream. Projects, assemblies and namespaces keep the name `PrintingTools.*`.
 
 ## Layers

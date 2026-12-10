@@ -1,8 +1,9 @@
 # Changelog
 
-Changes in the lextudio fork that users notice, compared with upstream `0.1.0-alpha.1`. The fork has not been released yet.
+Changes in the lextudio fork that users notice, compared with upstream `0.1.0-alpha.1`. The packages are
+pre-releases on GitHub Packages.
 
-## Unreleased
+## 0.1.0-alpha.2 - 2026-12-10
 
 ### Added
 

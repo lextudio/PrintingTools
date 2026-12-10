@@ -21,8 +21,13 @@ symbol package.
 
 ## Release
 
-Pushing a tag such as `v0.1.0` runs `release.yml`. It takes the version from the tag, runs the tests, and attaches the packages to the
-GitHub release. It does not publish to nuget.org.
+`release.yml` runs the tests, packs the packages and publishes them to GitHub Packages. There are two ways to start it:
+
+- Push a tag such as `v0.1.0`. The version comes from the tag, and the packages are also attached to a GitHub release.
+- Run it by hand in GitHub Actions and enter the version. This creates no tag and no release.
+
+Use a new version every time: packages that are already published are skipped, not replaced. Symbol packages are not published,
+because GitHub Packages has no symbol server. Nothing is published to nuget.org.
 
 ## Build the packages locally
 

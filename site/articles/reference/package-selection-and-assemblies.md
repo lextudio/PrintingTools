@@ -11,7 +11,7 @@ title: "Package Selection and Assemblies"
 | `LeXtudio.PrintingTools.Cups` | `PrintingTools.Cups` |
 | `LeXtudio.PrintingTools.Windows` | `PrintingTools.Windows` |
 
-Every package brings in `LeXtudio.PrintingTools.Core`. The packages are not on nuget.org yet; see
+Every package brings in `LeXtudio.PrintingTools.Core`. The packages are on GitHub Packages, not on nuget.org; see
 [Installation](../getting-started/installation.md).
 
 | Scenario | Packages |

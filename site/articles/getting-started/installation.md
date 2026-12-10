@@ -33,8 +33,46 @@ No native libraries or command-line tools are needed on any system.
 
 ## Get the packages
 
-The fork's packages are not on nuget.org yet. `PrintingTools.Core` and `PrintingTools.Windows` there come from the upstream
+The fork's packages are pre-releases on GitHub Packages, not on nuget.org. `PrintingTools.Core` and `PrintingTools.Windows` there come from the upstream
 project and do not work with the code on this site.
+
+GitHub Packages needs a token even for public packages. Create a personal access token (classic) with the scope `read:packages`, put it
+in the environment variable `GITHUB_PACKAGES_TOKEN`, and add this `nuget.config` next to your solution:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+    <add key="lextudio" value="https://nuget.pkg.github.com/lextudio/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+    <packageSource key="lextudio">
+      <package pattern="LeXtudio.PrintingTools.*" />
+    </packageSource>
+  </packageSourceMapping>
+  <packageSourceCredentials>
+    <lextudio>
+      <add key="Username" value="YOUR_GITHUB_NAME" />
+      <add key="ClearTextPassword" value="%GITHUB_PACKAGES_TOKEN%" />
+    </lextudio>
+  </packageSourceCredentials>
+</configuration>
+```
+
+Then add the packages:
+
+```bash
+dotnet add package LeXtudio.PrintingTools.Documents --prerelease
+dotnet add package LeXtudio.PrintingTools.Cups --prerelease     # Linux and macOS
+dotnet add package LeXtudio.PrintingTools.Windows --prerelease  # Windows
+```
+
+## Build from source
 
 Clone the fork's `openavalon` branch:
 

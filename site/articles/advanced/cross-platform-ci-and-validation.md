@@ -9,7 +9,7 @@ title: "Cross-Platform CI and Validation"
 | Workflow | Runs | Purpose |
 | --- | --- | --- |
 | `ci.yml` | On every push and pull request | Builds and tests on Ubuntu and Windows, builds this site, and packs the packages |
-| `release.yml` | On `v*` tags | Builds, tests and packs, and attaches the packages to the GitHub release |
+| `release.yml` | On `v*` tags, or manually | Builds, tests and packs, publishes to GitHub Packages, and attaches the packages to the GitHub release of a tag |
 | `docs.yml` | Manually | Publishes this site to GitHub Pages |
 
 ## Tests that print
