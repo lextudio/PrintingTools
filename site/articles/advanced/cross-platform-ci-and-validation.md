@@ -14,12 +14,12 @@ title: "Cross-Platform CI and Validation"
 
 ## Tests that print
 
-Most tests use fakes and need no printer. Two print through the real print system, and CI fails when they cannot run:
+Most tests use fakes and need no printer. Three print through the real print system, and CI fails when they cannot run:
 
 | System | Test | Printer |
 | --- | --- | --- |
 | Ubuntu, macOS | `RealCupsTests` | `ippeveprinter`, a virtual printer that accepts only PDF |
-| Windows | `WindowsConvertsTheXpsForTheDriver` | Microsoft Print to PDF |
+| Windows | `WindowsConvertsTheXpsForTheDriver`, `PrintsWithTheRequestedPaperAndReportsTheEnd` | Microsoft Print to PDF |
 
 On a developer's computer they are skipped when their printer is missing. The script that creates the CUPS printer,
 `.github/scripts/setup-cups-printer.sh`, changes the CUPS configuration and the default printer. Do not run it on a computer you use.

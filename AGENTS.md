@@ -33,7 +33,7 @@ dotnet test tests/PrintingTools.Windows.Tests
 - The build has no warnings; keep it so.
 - The CUPS tests can take about three minutes on a Mac. That is not a hang.
 - The WPF tests need a built LibreWPF checkout: `dotnet test tests/PrintingTools.Wpf.Tests -p:LibreWpfRoot=/path/to/LibreWPF/`.
-- `RealCupsTests` and `WindowsConvertsTheXpsForTheDriver` print for real. They are skipped locally without their printer and
+- `RealCupsTests` and the `PdfPrinterFact` tests (Windows) print for real. They are skipped locally without their printer and
   required in CI. A change to how jobs are sent is verified only when they pass there, because the fake CUPS server accepts
   requests that a real one handles differently.
 - Never run `.github/scripts/setup-cups-printer.sh` on a workstation: it changes the CUPS configuration and the default printer.

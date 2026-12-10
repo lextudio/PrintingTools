@@ -21,7 +21,7 @@ Set `PrintingToolsOptions.DiagnosticSink` first. Many problems are reported only
 | The job goes to another printer | The requested printer was not found | Check `session.Printer` before printing. |
 | `PrintAsync` returns but nothing prints | The job failed later, or `PdfOutputPath` is set | Handle `JobStatusChanged`, and look at the diagnostics. |
 | The process ends without job events | It did not wait | Wait for `JobStatusChanged`. See [Print Session Lifecycle](../concepts/print-session-lifecycle.md). |
-| Copies or duplex are ignored on Windows | The Windows adapter does not send them yet | Set them in the printer's own settings. |
+| Copies or duplex are ignored | The printer does not support them | Check `session.Ticket.Warnings`. |
 
 ## Report a problem
 

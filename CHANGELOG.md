@@ -29,6 +29,14 @@ Changes in the lextudio fork that users notice, compared with upstream `0.1.0-al
 ### Fixed
 
 - Posters left out part of the page and stretched it.
+- Windows:
+  - Copies, duplex, colour, paper and orientation reach the printer. They were ignored.
+  - Reading the capabilities of a printer could open the driver's settings window. The list of papers, duplex and the number of
+    copies now come from the driver instead of a fixed list and the current settings.
+  - `PrintAsync` returns when the job is submitted. It could block for up to a minute.
+  - Job events use the real status of the job, and a job that leaves the queue is reported as completed.
+  - A printer chosen with `PrintOptions.PrinterName` is also the one whose capabilities are used.
+  - N-up, booklet and poster jobs no longer change the user's settings of the printer while they print.
 
 ### Removed
 

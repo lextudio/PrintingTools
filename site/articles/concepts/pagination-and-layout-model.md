@@ -48,7 +48,7 @@ request.Options.NUpColumns = 2;
 ### Booklets
 
 A booklet must be printed on both sides. Set `Ticket.Duplex` yourself, and print a short document first to see which edge your
-printer needs. The Windows adapter does not send the ticket, so choose duplex in the printer's own settings there.
+printer needs.
 
 ### Posters
 

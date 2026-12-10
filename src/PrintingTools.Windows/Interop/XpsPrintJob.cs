@@ -17,37 +17,34 @@ internal static class XpsPrintJob
     /// Spools <paramref name="xps"/> and waits until Windows has converted and spooled it, because that happens inside this
     /// process. Returns the spooler's job id.
     /// </summary>
+    /// <param name="printTicket">The settings as a Print Schema ticket; null for the printer's own settings.</param>
     /// <param name="outputFile">The file for printers that write one, such as Microsoft Print to PDF; null for real printers.</param>
     /// <exception cref="COMException">The job could not be started or failed while spooling.</exception>
-    public static Task<uint> SubmitAsync(string printerName, string jobName, byte[] xps, string? outputFile, CancellationToken cancellationToken) =>
+    public static Task<uint> SubmitAsync(string printerName, string jobName, byte[] xps, byte[]? printTicket, string? outputFile, CancellationToken cancellationToken) =>
         // The job objects stay on one multithreaded-apartment thread: they cannot move to another thread from a UI thread's apartment.
-        Task.Run(() => Submit(printerName, jobName, xps, outputFile, cancellationToken), cancellationToken);
+        Task.Run(() => Submit(printerName, jobName, xps, printTicket, outputFile, cancellationToken), cancellationToken);
 
-    private static uint Submit(string printerName, string jobName, byte[] xps, string? outputFile, CancellationToken cancellationToken)
+    private static uint Submit(string printerName, string jobName, byte[] xps, byte[]? printTicket, string? outputFile, CancellationToken cancellationToken)
     {
         using var completion = new ManualResetEvent(false);
-        // No ticket stream means the queue's own defaults; one closed without data fails the job as a malformed ticket.
-        Marshal.ThrowExceptionForHR(StartXpsPrintJob(
-            printerName, jobName, outputFile, IntPtr.Zero, completion.SafeWaitHandle.DangerousGetHandle(), null, 0,
-            out var job, out var document, IntPtr.Zero));
+        var completionHandle = completion.SafeWaitHandle.DangerousGetHandle();
+        IXpsPrintJob job;
+        IXpsPrintJobStream document;
+        IXpsPrintJobStream? ticket = null;
+        // Ask for a ticket stream only when there is a ticket: one closed without data fails the job as a malformed ticket.
+        Marshal.ThrowExceptionForHR(printTicket is null
+            ? StartXpsPrintJob(printerName, jobName, outputFile, IntPtr.Zero, completionHandle, null, 0, out job, out document, IntPtr.Zero)
+            : StartXpsPrintJobWithTicket(printerName, jobName, outputFile, IntPtr.Zero, completionHandle, null, 0, out job, out document, out ticket));
         try
         {
             try
             {
-                for (var offset = 0; offset < xps.Length;)
+                if (ticket is not null)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var chunk = xps.AsSpan(offset, Math.Min(xps.Length - offset, 1 << 20)).ToArray();
-                    Marshal.ThrowExceptionForHR(document.Write(chunk, (uint)chunk.Length, out var written));
-                    if (written == 0)
-                    {
-                        throw new COMException("The spooler stopped accepting data.", unchecked((int)0x80004005));
-                    }
-
-                    offset += (int)written;
+                    WriteAndClose(ticket, printTicket!, cancellationToken);
                 }
 
-                Marshal.ThrowExceptionForHR(document.Close());
+                WriteAndClose(document, xps, cancellationToken);
                 WaitHandle.WaitAny(new[] { completion, cancellationToken.WaitHandle });
                 cancellationToken.ThrowIfCancellationRequested();
             }
@@ -69,9 +66,32 @@ internal static class XpsPrintJob
         }
         finally
         {
+            if (ticket is not null)
+            {
+                Marshal.ReleaseComObject(ticket);
+            }
+
             Marshal.ReleaseComObject(document);
             Marshal.ReleaseComObject(job);
         }
+    }
+
+    private static void WriteAndClose(IXpsPrintJobStream stream, byte[] data, CancellationToken cancellationToken)
+    {
+        for (var offset = 0; offset < data.Length;)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var chunk = data.AsSpan(offset, Math.Min(data.Length - offset, 1 << 20)).ToArray();
+            Marshal.ThrowExceptionForHR(stream.Write(chunk, (uint)chunk.Length, out var written));
+            if (written == 0)
+            {
+                throw new COMException("The spooler stopped accepting data.", unchecked((int)0x80004005));
+            }
+
+            offset += (int)written;
+        }
+
+        Marshal.ThrowExceptionForHR(stream.Close());
     }
 
     [DllImport("XpsPrint.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -86,6 +106,19 @@ internal static class XpsPrintJob
         out IXpsPrintJob xpsPrintJob,
         out IXpsPrintJobStream documentStream,
         IntPtr printTicketStream);
+
+    [DllImport("XpsPrint.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "StartXpsPrintJob")]
+    private static extern int StartXpsPrintJobWithTicket(
+        string printerName,
+        string? jobName,
+        string? outputFileName,
+        IntPtr progressEvent,
+        IntPtr completionEvent,
+        byte[]? printablePagesOn,
+        uint printablePagesOnCount,
+        out IXpsPrintJob xpsPrintJob,
+        out IXpsPrintJobStream documentStream,
+        out IXpsPrintJobStream printTicketStream);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct XpsJobStatus

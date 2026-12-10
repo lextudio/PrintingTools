@@ -36,8 +36,6 @@ A request has two sets of settings, and nothing copies values from one to the ot
 
 Set the paper and the orientation in both. `ReportDocument.CreatePrintRequest` does this for you.
 
-The Windows adapter does not send the ticket yet. See [Windows](../platforms/windows.md).
-
 ## Print
 
 ```csharp

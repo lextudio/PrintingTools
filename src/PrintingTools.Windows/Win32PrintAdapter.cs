@@ -30,6 +30,9 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
 
     public Win32PrintAdapter(IPrintRenderService? renderService = null) => _renderService = renderService;
 
+    /// <summary>Where a printer that writes files, such as Microsoft Print to PDF, puts its output. For tests; real printers ignore it.</summary>
+    internal string? OutputFile { get; init; }
+
     internal IPrintRenderService RequireRenderService() =>
         _renderService ?? throw new InvalidOperationException(
             "Printing and document export need an IPrintRenderService from the UI layer (PrintingTools.Documents for console apps and services, PrintingTools.Wpf for WPF).");
@@ -125,6 +128,12 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
                 }
             }
 
+            // The job goes to this name, so the session must not show another printer or its capabilities.
+            if (selected is null && !string.IsNullOrWhiteSpace(options.PrinterName))
+            {
+                selected = FindPrinter(printers, options.PrinterName);
+            }
+
             selected ??= printers.Count > 0
                 ? FindDefaultPrinter(printers)
                 : null;
@@ -214,12 +223,10 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
             return;
         }
 
-        var layoutMetadata = LayoutMetadata.FromTicket(session.Ticket);
-
         uint jobId;
         try
         {
-            jobId = await SubmitXpsAsync(printerName, jobName, xpsBytes, layoutMetadata, cancellationToken).ConfigureAwait(false);
+            jobId = await SubmitXpsAsync(printerName, jobName, xpsBytes, session.Ticket, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is COMException or Win32Exception or DllNotFoundException or EntryPointNotFoundException)
         {
@@ -235,9 +242,9 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
         if (jobId > 0)
         {
             session.NotifyJobEvent(PrintJobEventKind.Started, $"Spooling job '{jobName}' to '{printerName}' (Job {jobId}).");
-            _ = MonitorJobAsync(session, printerName, jobId, cancellationToken);
+            // On its own thread, because it waits for the spooler and PrintAsync returns when the job has been submitted.
+            _ = Task.Run(() => MonitorJobAsync(session, printerName, jobId, cancellationToken), CancellationToken.None);
         }
-
     }
 
     /// <summary>
@@ -271,6 +278,10 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
         File.WriteAllBytes(path, document);
         return path;
     }
+
+    /// <summary>Finds a printer by name. Windows also opens printers that it does not list, such as <c>\\server\printer</c>.</summary>
+    internal static PrinterInfo FindPrinter(IReadOnlyList<PrinterInfo> printers, string name) =>
+        printers.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) ?? new PrinterInfo(new PrinterId(name), name);
 
     private static PrinterInfo? FindDefaultPrinter(IReadOnlyList<PrinterInfo> printers)
     {
@@ -343,6 +354,7 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
                 return false;
             }
 
+            ApplyTicketToDevMode(session.Ticket, ref devMode);
             return TryShowPrintDialogCore(session, printers, printerInfo, devMode, printerHandleWrapper.DangerousGetHandle());
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -384,11 +396,12 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
                 return false;
             }
 
-            uint flags = Win32NativeMethods.PD_USEDEVMODECOPIESANDCOLLATE | Win32NativeMethods.PD_RETURNDC | Win32NativeMethods.PD_ALLPAGES;
+            uint flags = Win32NativeMethods.PD_USEDEVMODECOPIESANDCOLLATE | Win32NativeMethods.PD_ALLPAGES;
             var pageRangeCount = 0u;
+            // The dialog also needs the buffer without a range, because the user can enter one.
+            pageRangesPtr = Marshal.AllocHGlobal(Marshal.SizeOf<Win32NativeMethods.PRINTPAGERANGE>());
             if (session.Options.PageRange is { } range)
             {
-                pageRangesPtr = Marshal.AllocHGlobal(Marshal.SizeOf<Win32NativeMethods.PRINTPAGERANGE>());
                 var pr = new Win32NativeMethods.PRINTPAGERANGE
                 {
                     nFromPage = (uint)Math.Max(range.StartPage, 1),
@@ -399,10 +412,16 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
                 flags |= Win32NativeMethods.PD_PAGENUMS;
             }
 
+            var owner = Win32NativeMethods.GetForegroundWindow();
+            if (owner == IntPtr.Zero)
+            {
+                owner = Win32NativeMethods.GetDesktopWindow();
+            }
+
             var dialog = new Win32NativeMethods.PRINTDLGEX
             {
                 lStructSize = (uint)Marshal.SizeOf<Win32NativeMethods.PRINTDLGEX>(),
-                hwndOwner = IntPtr.Zero,
+                hwndOwner = owner, // required
                 hDevMode = hDevMode,
                 hDevNames = hDevNames,
                 Flags = flags,
@@ -410,7 +429,7 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
                 nMaxPage = 9999,
                 nCopies = (uint)Math.Clamp(devMode.dmCopies > 0 ? devMode.dmCopies : 1, 1, 999),
                 nPageRanges = pageRangeCount,
-                nMaxPageRanges = pageRangeCount == 0 ? 1u : pageRangeCount,
+                nMaxPageRanges = 1,
                 lpPageRanges = pageRangesPtr,
                 nStartPage = Win32NativeMethods.START_PAGE_GENERAL,
                 dwResultAction = Win32NativeMethods.PD_RESULT_CANCEL
@@ -441,7 +460,7 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
             session.Options.PrinterName = printerName;
             UpdateSessionPrinter(session, printers, printerName);
 
-            if (dialog.nPageRanges > 0 && dialog.lpPageRanges != IntPtr.Zero)
+            if ((dialog.Flags & Win32NativeMethods.PD_PAGENUMS) != 0 && dialog.nPageRanges > 0 && dialog.lpPageRanges != IntPtr.Zero)
             {
                 var pageRange = Marshal.PtrToStructure<Win32NativeMethods.PRINTPAGERANGE>(dialog.lpPageRanges);
                 var start = (int)Math.Max(pageRange.nFromPage, 1);
@@ -474,23 +493,39 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
         }
     }
 
-    private void ApplyDevModeToSession(PrintSession session, Win32NativeMethods.DEVMODE devMode)
+    /// <summary>Shows the settings the app asked for in the dialog, instead of the printer's own.</summary>
+    internal static void ApplyTicketToDevMode(PrintTicketModel ticket, ref Win32NativeMethods.DEVMODE devMode)
+    {
+        devMode.dmFields |= Win32NativeMethods.DM_ORIENTATION | Win32NativeMethods.DM_COPIES | Win32NativeMethods.DM_DUPLEX;
+        devMode.dmOrientation = ticket.Orientation == PageOrientation.Landscape ? Win32NativeMethods.DMORIENT_LANDSCAPE : Win32NativeMethods.DMORIENT_PORTRAIT;
+        devMode.dmCopies = (short)Math.Clamp(ticket.Copies, 1, 999);
+        devMode.dmDuplex = ticket.Duplex switch
+        {
+            DuplexingMode.TwoSidedLongEdge => Win32NativeMethods.DMDUP_VERTICAL,
+            DuplexingMode.TwoSidedShortEdge => Win32NativeMethods.DMDUP_HORIZONTAL,
+            _ => Win32NativeMethods.DMDUP_SIMPLEX,
+        };
+        if (ticket.ColorMode != ColorMode.Auto)
+        {
+            devMode.dmFields |= Win32NativeMethods.DM_COLOR;
+            devMode.dmColor = ticket.ColorMode == ColorMode.Color ? Win32NativeMethods.DMCOLOR_COLOR : Win32NativeMethods.DMCOLOR_MONOCHROME;
+        }
+    }
+
+    /// <summary>
+    /// Takes copies, duplex and colour from the dialog. The paper and the orientation stay as the document has them, because its
+    /// pages are already laid out for them.
+    /// </summary>
+    internal static void ApplyDevModeToSession(PrintSession session, Win32NativeMethods.DEVMODE devMode)
     {
         var ticket = session.Ticket.Clone();
-
-        if ((devMode.dmFields & Win32NativeMethods.DM_ORIENTATION) != 0)
-        {
-            ticket.Orientation = devMode.dmOrientation == Win32NativeMethods.DMORIENT_LANDSCAPE
-                ? PageOrientation.Landscape
-                : PageOrientation.Portrait;
-        }
 
         if ((devMode.dmFields & Win32NativeMethods.DM_DUPLEX) != 0)
         {
             ticket.Duplex = devMode.dmDuplex switch
             {
-                Win32NativeMethods.DMDUP_HORIZONTAL => DuplexingMode.TwoSidedLongEdge,
-                Win32NativeMethods.DMDUP_VERTICAL => DuplexingMode.TwoSidedShortEdge,
+                Win32NativeMethods.DMDUP_VERTICAL => DuplexingMode.TwoSidedLongEdge,
+                Win32NativeMethods.DMDUP_HORIZONTAL => DuplexingMode.TwoSidedShortEdge,
                 _ => DuplexingMode.OneSided
             };
         }
@@ -624,185 +659,26 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
         }
 
         var name = string.IsNullOrWhiteSpace(jobName) ? "Print Job" : jobName;
-        var warnings = ticket is null
-            ? Array.Empty<CapabilityWarning>()
-            : new[] { CapabilityWarning.Create("TicketNotApplied", "The Windows adapter prints finished documents with the queue's own settings.") };
-        var jobId = await XpsPrintJob.SubmitAsync(printerId.Value, name, document, outputFile: null, cancellationToken).ConfigureAwait(false);
-        return new SubmittedDocument((int)jobId, warnings);
+        var effective = ticket?.MergeWithCapabilities(await GetCapabilitiesAsync(printerId, ticket, cancellationToken).ConfigureAwait(false));
+        var jobId = await SubmitXpsAsync(printerId.Value, name, document, effective, cancellationToken).ConfigureAwait(false);
+        return new SubmittedDocument((int)jobId, effective?.Warnings ?? Array.Empty<CapabilityWarning>());
     }
 
-    private static async Task<uint> SubmitXpsAsync(string printerName, string documentName, byte[] xps, LayoutMetadata layout, CancellationToken cancellationToken)
+    private async Task<uint> SubmitXpsAsync(string printerName, string documentName, byte[] xps, PrintTicketModel? ticket, CancellationToken cancellationToken)
     {
         if (!OperatingSystem.IsWindows())
         {
             throw Unsupported();
         }
 
-        if (!Win32NativeMethods.OpenPrinter(printerName, out var handle, IntPtr.Zero))
-        {
-            throw new Win32Exception(Marshal.GetLastPInvokeError());
-        }
-
-        using var printer = new PrinterHandle(handle);
-        var originalDevMode = IntPtr.Zero;
-        var updatedDevMode = IntPtr.Zero;
-        var devModeApplied = false;
-        try
-        {
-            if (TryCreateLayoutDevMode(printer.DangerousGetHandle(), printerName, layout, out originalDevMode, out updatedDevMode))
-            {
-                devModeApplied = SetUserDevMode(printer, updatedDevMode);
-                PrintDiagnostics.Report(
-                    DiagnosticsCategory,
-                    devModeApplied ? "Applied layout overrides to DEVMODE." : "SetPrinter (layout) failed; continuing with default DEVMODE.",
-                    context: new { Printer = printerName, layout.Kind, Error = devModeApplied ? null : Win32NativeMethods.GetLastErrorMessage() });
-            }
-
-            var jobId = await XpsPrintJob.SubmitAsync(printerName, documentName, xps, outputFile: null, cancellationToken).ConfigureAwait(false);
-            PrintDiagnostics.Report(
-                DiagnosticsCategory,
-                "Submitted XPS payload via the XPS Print API.",
-                context: new { Printer = printerName, Bytes = xps.Length, JobId = jobId, layout.Kind });
-            return jobId;
-        }
-        finally
-        {
-            if (devModeApplied)
-            {
-                SetUserDevMode(printer, originalDevMode);
-            }
-
-            // FreeHGlobal ignores a null pointer.
-            Marshal.FreeHGlobal(updatedDevMode);
-            Marshal.FreeHGlobal(originalDevMode);
-        }
-    }
-
-    private static bool SetUserDevMode(PrinterHandle printer, IntPtr devMode)
-    {
-        var info = Marshal.AllocHGlobal(Marshal.SizeOf<Win32NativeMethods.PRINTER_INFO_9>());
-        try
-        {
-            Marshal.StructureToPtr(new Win32NativeMethods.PRINTER_INFO_9 { pDevMode = devMode }, info, fDeleteOld: false);
-            return Win32NativeMethods.SetPrinter(printer.DangerousGetHandle(), 9, info, 0);
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(info);
-        }
-    }
-
-    private static bool TryCreateLayoutDevMode(IntPtr printerHandle, string printerName, LayoutMetadata layout, out IntPtr originalDevMode, out IntPtr updatedDevMode)
-    {
-        originalDevMode = IntPtr.Zero;
-        updatedDevMode = IntPtr.Zero;
-
-        var size = Win32NativeMethods.DocumentProperties(IntPtr.Zero, printerHandle, printerName, IntPtr.Zero, IntPtr.Zero, 0);
-        if (size <= 0)
-        {
-            return false;
-        }
-
-        originalDevMode = Marshal.AllocHGlobal(size);
-        updatedDevMode = Marshal.AllocHGlobal(size);
-
-        if (Win32NativeMethods.DocumentProperties(IntPtr.Zero, printerHandle, printerName, originalDevMode, IntPtr.Zero, Win32NativeMethods.DM_OUT_BUFFER | Win32NativeMethods.DM_OUT_DEFAULT) < 0)
-        {
-            Marshal.FreeHGlobal(originalDevMode);
-            Marshal.FreeHGlobal(updatedDevMode);
-            originalDevMode = IntPtr.Zero;
-            updatedDevMode = IntPtr.Zero;
-            return false;
-        }
-
-        unsafe
-        {
-            Buffer.MemoryCopy((void*)originalDevMode, (void*)updatedDevMode, size, size);
-        }
-
-        var devMode = Marshal.PtrToStructure<Win32NativeMethods.DEVMODE>(updatedDevMode);
-        if (!ApplyLayoutToDevMode(layout, ref devMode))
-        {
-            Marshal.FreeHGlobal(originalDevMode);
-            Marshal.FreeHGlobal(updatedDevMode);
-            originalDevMode = IntPtr.Zero;
-            updatedDevMode = IntPtr.Zero;
-            return false;
-        }
-
-        Marshal.StructureToPtr(devMode, updatedDevMode, fDeleteOld: false);
-
-        if (Win32NativeMethods.DocumentProperties(IntPtr.Zero, printerHandle, printerName, updatedDevMode, updatedDevMode, Win32NativeMethods.DM_IN_BUFFER | Win32NativeMethods.DM_OUT_BUFFER) < 0)
-        {
-            Marshal.FreeHGlobal(originalDevMode);
-            Marshal.FreeHGlobal(updatedDevMode);
-            originalDevMode = IntPtr.Zero;
-            updatedDevMode = IntPtr.Zero;
-            return false;
-        }
-
-        return true;
-    }
-
-    internal static bool ApplyLayoutToDevMode(LayoutMetadata layout, ref Win32NativeMethods.DEVMODE devMode)
-    {
-        var originalFields = devMode.dmFields;
-        var originalDisplayFlags = devMode.dmDisplayFlags;
-        var originalDuplex = devMode.dmDuplex;
-
-        var modified = false;
-
-        if ((devMode.dmFields & (uint)Win32NativeMethods.DM_NUP) != 0)
-        {
-            devMode.dmFields &= ~(uint)Win32NativeMethods.DM_NUP;
-            modified = true;
-        }
-
-        devMode.dmDisplayFlags = 0;
-
-        if (layout.Kind == PrintLayoutKind.NUp)
-        {
-            devMode.dmFields |= (uint)Win32NativeMethods.DM_NUP;
-            devMode.dmDisplayFlags = (uint)Math.Clamp(layout.NUpTileCount, 1, 16);
-            modified = true;
-        }
-        else if (layout.Kind == PrintLayoutKind.Poster)
-        {
-            devMode.dmFields |= (uint)Win32NativeMethods.DM_NUP;
-            devMode.dmDisplayFlags = (uint)Math.Max(1, layout.PosterTileCount);
-            modified = true;
-        }
-
-        if (layout.Kind == PrintLayoutKind.Booklet)
-        {
-            var desiredDuplex = layout.BookletBindLongEdge
-                ? Win32NativeMethods.DMDUP_HORIZONTAL
-                : Win32NativeMethods.DMDUP_VERTICAL;
-
-            if ((devMode.dmFields & (uint)Win32NativeMethods.DM_DUPLEX) == 0 || devMode.dmDuplex != desiredDuplex)
-            {
-                devMode.dmFields |= (uint)Win32NativeMethods.DM_DUPLEX;
-                devMode.dmDuplex = desiredDuplex;
-                modified = true;
-            }
-        }
-
-        if (devMode.dmDisplayFlags != originalDisplayFlags)
-        {
-            modified = true;
-        }
-
-        if (devMode.dmFields != originalFields)
-        {
-            modified = true;
-        }
-
-        if (devMode.dmDuplex != originalDuplex)
-        {
-            modified = true;
-        }
-
-        return modified;
+        // N-up, booklet and poster sheets are already arranged, so the driver must not be asked for them again.
+        var printTicket = ticket is null ? null : PrintTicketXml.Create(ticket);
+        var jobId = await XpsPrintJob.SubmitAsync(printerName, documentName, xps, printTicket, OutputFile, cancellationToken).ConfigureAwait(false);
+        PrintDiagnostics.Report(
+            DiagnosticsCategory,
+            "Submitted XPS payload via the XPS Print API.",
+            context: new { Printer = printerName, Bytes = xps.Length, JobId = jobId });
+        return jobId;
     }
 
     private static async Task MonitorJobAsync(PrintSession session, string printerName, uint jobId, CancellationToken cancellationToken)
@@ -827,14 +703,11 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
             {
                 if (!TryGetJob(printer.DangerousGetHandle(), jobId, ref buffer, out var initialInfo))
                 {
-                    PrintDiagnostics.Report(
-                        DiagnosticsCategory,
-                        "Monitor: initial GetJob failed; assuming completion.",
-                        context: new { Printer = printerName, JobId = jobId, Error = Win32NativeMethods.GetLastErrorMessage() });
-                    session.NotifyJobEvent(PrintJobEventKind.Unknown, $"Unable to query job {jobId} on '{printerName}'.");
+                    ReportLostJob(session, printerName, jobId, Marshal.GetLastPInvokeError(), lastStatus: 0);
                     return;
                 }
 
+                var lastStatus = initialInfo.Status;
                 LogJobStatus(session, printerName, jobId, initialInfo);
                 if (IsJobComplete(initialInfo.Status) || IsJobError(initialInfo.Status))
                 {
@@ -892,14 +765,11 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
 
                     if (!TryGetJob(printer.DangerousGetHandle(), jobId, ref buffer, out var info))
                     {
-                        PrintDiagnostics.Report(
-                            DiagnosticsCategory,
-                            "Monitor: GetJob failed; assuming completion.",
-                            context: new { Printer = printerName, JobId = jobId, Error = Win32NativeMethods.GetLastErrorMessage() });
-                        session.NotifyJobEvent(PrintJobEventKind.Unknown, $"Unable to continue monitoring job {jobId} on '{printerName}'.");
+                        ReportLostJob(session, printerName, jobId, Marshal.GetLastPInvokeError(), lastStatus);
                         return;
                     }
 
+                    lastStatus = info.Status;
                     LogJobStatus(session, printerName, jobId, info);
 
                     if (IsJobComplete(info.Status))
@@ -954,6 +824,25 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
                 ex,
                 new { Printer = printerName, JobId = jobId });
             session.NotifyJobEvent(PrintJobEventKind.Failed, $"Exception while monitoring job {jobId} on '{printerName}': {ex.Message}");
+        }
+    }
+
+    /// <summary>The spooler forgets a job when it has been printed or deleted, so a missing job is the usual end.</summary>
+    internal static void ReportLostJob(PrintSession session, string printerName, uint jobId, int error, uint lastStatus)
+    {
+        const int invalidParameter = 87; // what GetJob reports for a job that does not exist
+        if (error != invalidParameter)
+        {
+            PrintDiagnostics.Report(DiagnosticsCategory, "Monitor: GetJob failed.", context: new { Printer = printerName, JobId = jobId, Error = error });
+            session.NotifyJobEvent(PrintJobEventKind.Unknown, $"Unable to query job {jobId} on '{printerName}'.");
+        }
+        else if ((lastStatus & (JobStatusDeleting | JobStatusDeleted)) != 0)
+        {
+            session.NotifyJobEvent(PrintJobEventKind.Cancelled, $"Job {jobId} on '{printerName}' was deleted.");
+        }
+        else
+        {
+            session.NotifyJobEvent(PrintJobEventKind.Completed, $"Job {jobId} on '{printerName}' left the queue.");
         }
     }
 
@@ -1055,6 +944,8 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
     private static bool IsJobError(uint status) => (status & (JobStatusError | JobStatusBlocked | JobStatusUserIntervention)) != 0;
 
     private const uint JobStatusError = 0x00000002;
+    private const uint JobStatusDeleting = 0x00000004;
+    private const uint JobStatusDeleted = 0x00000100;
     private const uint JobStatusPrinted = 0x00000080;
     private const uint JobStatusComplete = 0x00001000;
     private const uint JobStatusBlocked = 0x00000200;
@@ -1081,72 +972,7 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
                 return false;
             }
 
-            var baseCaps = PrintCapabilities.CreateDefault();
-            var pageSizes = baseCaps.PageMediaSizes;
-
-            var orientations = new List<PageOrientation>();
-            orientations.Add(PageOrientation.Portrait);
-            orientations.Add(PageOrientation.Landscape);
-
-            var duplexSupport = DuplexingSupport.None;
-            if ((devMode.dmFields & Win32NativeMethods.DM_DUPLEX) != 0)
-            {
-                switch (devMode.dmDuplex)
-                {
-                    case Win32NativeMethods.DMDUP_HORIZONTAL:
-                        duplexSupport |= DuplexingSupport.LongEdge;
-                        break;
-                    case Win32NativeMethods.DMDUP_VERTICAL:
-                        duplexSupport |= DuplexingSupport.ShortEdge;
-                        break;
-                }
-            }
-
-            var colorModes = new List<ColorMode>();
-            if ((devMode.dmFields & Win32NativeMethods.DM_COLOR) != 0)
-            {
-                if (devMode.dmColor == Win32NativeMethods.DMCOLOR_COLOR)
-                {
-                    colorModes.Add(ColorMode.Color);
-                    colorModes.Add(ColorMode.Monochrome);
-                }
-                else
-                {
-                    colorModes.Add(ColorMode.Monochrome);
-                }
-            }
-
-            if (colorModes.Count == 0)
-            {
-                colorModes.Add(ColorMode.Auto);
-            }
-
-            var copies = new List<int>();
-            if ((devMode.dmFields & Win32NativeMethods.DM_COPIES) != 0 && devMode.dmCopies > 0)
-            {
-                var maxCopies = Math.Clamp((int)devMode.dmCopies, 1, 999);
-                for (var i = 1; i <= maxCopies; i++)
-                {
-                    copies.Add(i);
-                }
-            }
-            else
-            {
-                copies.Add(1);
-            }
-
-            if (duplexSupport == DuplexingSupport.None)
-            {
-                duplexSupport = DuplexingSupport.None;
-            }
-
-            capabilities = new PrintCapabilities(
-                pageSizes,
-                new ReadOnlyCollection<PageOrientation>(orientations),
-                duplexSupport,
-                new ReadOnlyCollection<ColorMode>(colorModes),
-                new ReadOnlyCollection<int>(copies));
-
+            capabilities = DeviceCapabilityReader.Read(printerId.Value, devMode);
             return true;
         }
         catch (Exception ex)
@@ -1173,7 +999,7 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
         var buffer = Marshal.AllocHGlobal(size);
         try
         {
-            int result = Win32NativeMethods.DocumentProperties(IntPtr.Zero, printerHandle, printerName, buffer, IntPtr.Zero, Win32NativeMethods.DM_OUT_BUFFER | Win32NativeMethods.DM_OUT_DEFAULT);
+            int result = Win32NativeMethods.DocumentProperties(IntPtr.Zero, printerHandle, printerName, buffer, IntPtr.Zero, Win32NativeMethods.DM_OUT_BUFFER);
             if (result < 0)
             {
                 return false;

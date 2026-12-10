@@ -24,7 +24,6 @@ internal static partial class Win32NativeMethods
     [Flags]
     internal enum PrinterAttributes : uint
     {
-        PRINTER_ATTRIBUTE_DEFAULT = 0x00000004,
         PRINTER_ATTRIBUTE_NETWORK = 0x00000010,
         PRINTER_ATTRIBUTE_SHAREABLE = 0x00008000
     }
@@ -55,6 +54,7 @@ internal static partial class Win32NativeMethods
         public uint AveragePPM;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     internal unsafe struct DEVMODE
     {
         public const int CCHDEVICENAME = 32;
@@ -104,12 +104,6 @@ internal static partial class Win32NativeMethods
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct PRINTER_INFO_9
-    {
-        public IntPtr pDevMode;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     internal struct DEVNAMES
     {
         public ushort wDriverOffset;
@@ -152,25 +146,24 @@ internal static partial class Win32NativeMethods
         public string? pMachineName;
         public string? pUserName;
         public string? pDocument;
+        public string? pNotifyName;
         public string? pDatatype;
+        public string? pPrintProcessor;
+        public string? pParameters;
+        public string? pDriverName;
+        public IntPtr pDevMode;
         public string? pStatus;
+        public IntPtr pSecurityDescriptor;
         public uint Status;
         public uint Priority;
         public uint Position;
+        public uint StartTime;
+        public uint UntilTime;
         public uint TotalPages;
-        public uint PagesPrinted;
-        public SYSTEMTIME Submitted;
         public uint Size;
-        public IntPtr pDevMode;
-        public IntPtr pDriverName;
-        public IntPtr pPortName;
-        public IntPtr pParameters;
-        public IntPtr pSecurityDescriptor;
-        public IntPtr pLogonId;
-        public IntPtr pNotifyName;
-        public IntPtr pPrintProcessor;
-        public IntPtr pComment;
-        public IntPtr pError;
+        public SYSTEMTIME Submitted;
+        public uint Time;
+        public uint PagesPrinted;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -204,9 +197,18 @@ internal static partial class Win32NativeMethods
     [LibraryImport(WinSpool, SetLastError = true)]
     internal static partial int ClosePrinter(IntPtr hPrinter);
 
-    [LibraryImport(WinSpool, EntryPoint = "SetPrinterW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [LibraryImport(WinSpool, EntryPoint = "GetDefaultPrinterW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    internal static partial bool SetPrinter(IntPtr hPrinter, int Level, IntPtr pPrinter, int Command);
+    private static unsafe partial bool GetDefaultPrinter(char* pszBuffer, ref int pcchBuffer);
+
+    [LibraryImport(WinSpool, EntryPoint = "DeviceCapabilitiesW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int DeviceCapabilities(string pDevice, string? pPort, ushort fwCapability, IntPtr pOutput, IntPtr pDevMode);
+
+    [LibraryImport("user32.dll")]
+    internal static partial IntPtr GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    internal static partial IntPtr GetDesktopWindow();
 
     [LibraryImport(WinSpool, EntryPoint = "GetJobW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -272,6 +274,7 @@ internal static partial class Win32NativeMethods
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "EnumPrinters failed.");
             }
 
+            var defaultName = GetDefaultPrinterName();
             var printers = new List<Win32Printer>((int)returned);
             var structSize = Marshal.SizeOf<PRINTER_INFO_2>();
             var current = buffer;
@@ -286,7 +289,8 @@ internal static partial class Win32NativeMethods
                         info.pPortName ?? string.Empty,
                         info.pLocation ?? string.Empty,
                         info.pComment ?? string.Empty,
-                        (PrinterAttributes)info.Attributes));
+                        (PrinterAttributes)info.Attributes,
+                        string.Equals(info.pPrinterName, defaultName, StringComparison.OrdinalIgnoreCase)));
                 }
 
                 current = IntPtr.Add(current, structSize);
@@ -297,6 +301,23 @@ internal static partial class Win32NativeMethods
         finally
         {
             Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    /// <summary>The user's default printer. The attributes from <c>EnumPrinters</c> do not say it reliably.</summary>
+    private static unsafe string? GetDefaultPrinterName()
+    {
+        var length = 0;
+        GetDefaultPrinter(null, ref length);
+        if (length <= 0)
+        {
+            return null;
+        }
+
+        var buffer = new char[length];
+        fixed (char* pointer = buffer)
+        {
+            return GetDefaultPrinter(pointer, ref length) ? new string(pointer) : null;
         }
     }
 
@@ -312,13 +333,14 @@ internal static partial class Win32NativeMethods
         string Port,
         string Location,
         string Comment,
-        PrinterAttributes Attributes)
+        PrinterAttributes Attributes,
+        bool IsDefault)
     {
-        public bool IsDefault => Attributes.HasFlag(PrinterAttributes.PRINTER_ATTRIBUTE_DEFAULT);
         public bool IsNetwork => Attributes.HasFlag(PrinterAttributes.PRINTER_ATTRIBUTE_NETWORK);
     }
 
     internal const int DM_ORIENTATION = 0x00000001;
+    internal const int DM_PAPERSIZE = 0x00000002;
     internal const int DM_COPIES = 0x00000100;
     internal const int DM_COLOR = 0x00000800;
     internal const int DM_DUPLEX = 0x00001000;
@@ -327,16 +349,20 @@ internal static partial class Win32NativeMethods
     internal const short DMORIENT_LANDSCAPE = 2;
 
     internal const short DMDUP_SIMPLEX = 1;
-    internal const short DMDUP_HORIZONTAL = 2;
-    internal const short DMDUP_VERTICAL = 3;
+    internal const short DMDUP_VERTICAL = 2; // binds along the long edge
+    internal const short DMDUP_HORIZONTAL = 3; // binds along the short edge
 
     internal const short DMCOLOR_MONOCHROME = 1;
     internal const short DMCOLOR_COLOR = 2;
 
     internal const int DM_OUT_BUFFER = 0x00000002;
-    internal const int DM_OUT_DEFAULT = 0x00000004;
-    internal const int DM_IN_BUFFER = 0x00000008;
-    internal const int DM_NUP = 0x00000040;
+
+    internal const ushort DC_PAPERS = 2;
+    internal const ushort DC_PAPERSIZE = 3;
+    internal const ushort DC_DUPLEX = 7;
+    internal const ushort DC_PAPERNAMES = 16;
+    internal const ushort DC_COPIES = 18;
+    internal const ushort DC_COLORDEVICE = 32;
 
     internal const uint PD_ALLPAGES = 0x00000000;
     internal const uint PD_SELECTION = 0x00000001;
