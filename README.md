@@ -23,7 +23,7 @@ Layer-by-layer progress, removed pieces, and known gaps:
 | `PrintingTools.Core` | none | Tested. No Avalonia or Skia reference: geometry, content model (`IPrintContent`), pagination, preview model, ticket/capability/option models, diagnostics, and the `IPrintRenderService` hook that the UI layer implements. |
 | `PrintingTools.Cups` | none | Tested against an in-process fake CUPS server, and in CI through the real CUPS of Linux to a virtual printer. macOS is tested on a Mac, without that printer. Managed IPP/1.1 client (no libcups); submits `application/pdf` through Validate-Job + Print-Job and lists, follows and cancels jobs. Covers Linux and macOS. |
 | `PrintingTools.Documents` | none | Tested. Lays out text, tables and images (`ReportDocument`) and renders them (`DocumentRenderService`) as vector PDF and XPS with embedded font subsets. For console apps, services and containers. |
-| `PrintingTools.Windows` | none | Tested in CI through the real Windows spooler to Microsoft Print to PDF. Win32 queue discovery, capability inspection, submission through the XPS Print API, and job monitoring; copies, duplex, colour and paper go along as a print ticket; rendering arrives as an injected `IPrintRenderService`. |
+| `PrintingTools.Windows` | none | Tested in CI through the real Windows spooler to Microsoft Print to PDF. Win32 queue discovery, capability inspection, submission through the XPS Print API, and following, listing and cancelling jobs; copies, duplex, colour and paper go along as a print ticket; rendering arrives as an injected `IPrintRenderService`. |
 | `PrintingTools.Wpf` | WPF (LibreWPF) | Tested against a LibreWPF checkout, outside CI. `WpfVisualContent`, `PrintLayout` attached properties, and `WpfRenderService` (bitmaps, XPS, raster PDF). Page setup and preview dialogs are not written yet. |
 
 The NuGet package ids are these names with the prefix `LeXtudio.`, for example `LeXtudio.PrintingTools.Core`, because the
@@ -79,8 +79,8 @@ dotnet test tests/PrintingTools.Cups.Tests
 dotnet test tests/PrintingTools.Documents.Tests
 ```
 
-`PrintingTools.Windows.Tests` runs everywhere, but only checks the platform-independent paths outside Windows. Three tests print
-for real and are reported as skipped when their printer is missing: two need Windows with Microsoft Print to PDF, the
+`PrintingTools.Windows.Tests` runs everywhere, but only checks the platform-independent paths outside Windows. Four tests use
+a real print queue and are reported as skipped when their printer is missing: three need Windows with Microsoft Print to PDF, the
 other a virtual CUPS printer that only CI sets up.
 
 ### The WPF layer needs a LibreWPF checkout

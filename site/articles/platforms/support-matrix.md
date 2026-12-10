@@ -14,7 +14,7 @@ title: "Support Matrix"
 | Copies, duplex, colour, paper | Yes | Yes | Yes |
 | Submit a finished document | XPS | PDF | PDF |
 | Follow a job | Up to a minute | Yes | Yes |
-| List and cancel jobs | No | Yes | Yes |
+| List and cancel jobs | Yes | Yes | Yes |
 | Print dialog | Yes, not tested | No | No |
 | Create PDF and XPS files | Yes | Yes | Yes |
 | Tested in CI with | Microsoft Print to PDF | Not in CI | A virtual IPP printer |

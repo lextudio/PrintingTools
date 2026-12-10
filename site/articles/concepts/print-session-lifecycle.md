@@ -73,7 +73,7 @@ If you only need a file, `ReportDocument.ToPdf()` is simpler.
 
 ## Follow and cancel jobs
 
-The CUPS adapter implements <xref:PrintingTools.Core.IPrintJobAdapter>:
+Both adapters implement <xref:PrintingTools.Core.IPrintJobAdapter>. On Windows, create the adapter with `Win32PrintAdapterFactory`:
 
 ```csharp
 var jobs = (IPrintJobAdapter)new CupsPrintAdapterFactory().CreateAdapter()!;

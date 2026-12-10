@@ -19,7 +19,7 @@ namespace PrintingTools.Windows;
 /// <summary>
 /// Windows implementation of <see cref="IPrintAdapter"/> using Win32/XPS interop rather than System.Printing.
 /// </summary>
-internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
+internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter, IPrintJobAdapter
 {
     private static readonly Vector TargetPrintDpi = new(300, 300);
     private static readonly Vector TargetPreviewDpi = new(144, 144);
@@ -70,7 +70,7 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
                     new PrinterId(printer.Name),
                     printer.Name,
                     isDefault: printer.IsDefault,
-                    isOnline: true,
+                    isOnline: printer.IsOnline,
                     isLocal: !printer.IsNetwork,
                     attributes));
             }
@@ -664,6 +664,25 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
         return new SubmittedDocument((int)jobId, effective?.Warnings ?? Array.Empty<CapabilityWarning>());
     }
 
+    public Task<IReadOnlyList<PrintJobInfo>> GetJobsAsync(
+        PrinterId printerId, bool includeCompleted = false, CancellationToken cancellationToken = default)
+    {
+        EnsureSupported();
+        return Task.Run(() => SpoolerJobs.List(printerId.Value, includeCompleted), cancellationToken);
+    }
+
+    public Task<PrintJobInfo?> GetJobAsync(PrinterId printerId, int jobId, CancellationToken cancellationToken = default)
+    {
+        EnsureSupported();
+        return Task.Run(() => SpoolerJobs.Find(printerId.Value, jobId), cancellationToken);
+    }
+
+    public Task CancelJobAsync(PrinterId printerId, int jobId, CancellationToken cancellationToken = default)
+    {
+        EnsureSupported();
+        return Task.Run(() => SpoolerJobs.Cancel(printerId.Value, jobId), cancellationToken);
+    }
+
     private async Task<uint> SubmitXpsAsync(string printerName, string documentName, byte[] xps, PrintTicketModel? ticket, CancellationToken cancellationToken)
     {
         if (!OperatingSystem.IsWindows())
@@ -836,7 +855,7 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
             PrintDiagnostics.Report(DiagnosticsCategory, "Monitor: GetJob failed.", context: new { Printer = printerName, JobId = jobId, Error = error });
             session.NotifyJobEvent(PrintJobEventKind.Unknown, $"Unable to query job {jobId} on '{printerName}'.");
         }
-        else if ((lastStatus & (JobStatusDeleting | JobStatusDeleted)) != 0)
+        else if (((JobStatus)lastStatus & (JobStatus.Deleting | JobStatus.Deleted)) != 0)
         {
             session.NotifyJobEvent(PrintJobEventKind.Cancelled, $"Job {jobId} on '{printerName}' was deleted.");
         }
@@ -866,38 +885,7 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
         session.NotifyJobEvent(PrintJobEventKind.Unknown, message);
     }
 
-    private static string DescribeJobStatus(uint status)
-    {
-        if (status == 0)
-        {
-            return "Pending";
-        }
-
-        var states = new List<string>();
-
-        if ((status & JobStatusPrinted) != 0)
-        {
-            states.Add("Printed");
-        }
-        if ((status & JobStatusComplete) != 0)
-        {
-            states.Add("Complete");
-        }
-        if ((status & JobStatusError) != 0)
-        {
-            states.Add("Error");
-        }
-        if ((status & JobStatusBlocked) != 0)
-        {
-            states.Add("Blocked");
-        }
-        if ((status & JobStatusUserIntervention) != 0)
-        {
-            states.Add("Needs Attention");
-        }
-
-        return states.Count > 0 ? string.Join(", ", states) : $"0x{status:X}";
-    }
+    private static string DescribeJobStatus(uint status) => status == 0 ? "Pending" : ((JobStatus)status).ToString();
 
     private static bool TryGetJob(IntPtr printerHandle, uint jobId, ref IntPtr buffer, out Win32NativeMethods.JOB_INFO_2 info)
     {
@@ -939,17 +927,9 @@ internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
         return true;
     }
 
-    private static bool IsJobComplete(uint status) => (status & (JobStatusPrinted | JobStatusComplete)) != 0;
+    private static bool IsJobComplete(uint status) => ((JobStatus)status & (JobStatus.Printed | JobStatus.Complete)) != 0;
 
-    private static bool IsJobError(uint status) => (status & (JobStatusError | JobStatusBlocked | JobStatusUserIntervention)) != 0;
-
-    private const uint JobStatusError = 0x00000002;
-    private const uint JobStatusDeleting = 0x00000004;
-    private const uint JobStatusDeleted = 0x00000100;
-    private const uint JobStatusPrinted = 0x00000080;
-    private const uint JobStatusComplete = 0x00001000;
-    private const uint JobStatusBlocked = 0x00000200;
-    private const uint JobStatusUserIntervention = 0x00000400;
+    private static bool IsJobError(uint status) => ((JobStatus)status & (JobStatus.Error | JobStatus.Blocked | JobStatus.UserIntervention)) != 0;
 
     private static bool TryBuildCapabilities(PrinterId printerId, out PrintCapabilities capabilities)
     {

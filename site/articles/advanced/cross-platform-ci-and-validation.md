@@ -14,12 +14,12 @@ title: "Cross-Platform CI and Validation"
 
 ## Tests that print
 
-Most tests use fakes and need no printer. Three print through the real print system, and CI fails when they cannot run:
+Most tests use fakes and need no printer. Four use the real print system, and CI fails when they cannot run:
 
 | System | Test | Printer |
 | --- | --- | --- |
 | Ubuntu | `RealCupsTests` | `ippeveprinter`, a virtual printer that accepts only PDF |
-| Windows | `WindowsConvertsTheXpsForTheDriver`, `PrintsWithTheRequestedPaperAndReportsTheEnd` | Microsoft Print to PDF |
+| Windows | `WindowsConvertsTheXpsForTheDriver`, `PrintsWithTheRequestedPaperAndReportsTheEnd`, `ListsAndCancelsAJobInTheRealQueue` | Microsoft Print to PDF |
 
 CI does not run on macOS. The tests run on a maintainer's Mac instead, where `RealCupsTests` is skipped.
 

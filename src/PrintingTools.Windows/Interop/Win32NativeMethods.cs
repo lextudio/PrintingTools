@@ -25,7 +25,17 @@ internal static partial class Win32NativeMethods
     internal enum PrinterAttributes : uint
     {
         PRINTER_ATTRIBUTE_NETWORK = 0x00000010,
+        PRINTER_ATTRIBUTE_WORK_OFFLINE = 0x00000400,
         PRINTER_ATTRIBUTE_SHAREABLE = 0x00008000
+    }
+
+    [Flags]
+    internal enum PrinterStatus : uint
+    {
+        PRINTER_STATUS_PAUSED = 0x00000001,
+        PRINTER_STATUS_OFFLINE = 0x00000080,
+        PRINTER_STATUS_NOT_AVAILABLE = 0x00001000,
+        PRINTER_STATUS_SERVER_OFFLINE = 0x02000000
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -214,6 +224,15 @@ internal static partial class Win32NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GetJob(IntPtr hPrinter, uint JobId, uint Level, IntPtr pJob, uint cbBuf, out uint pcbNeeded);
 
+    [LibraryImport(WinSpool, EntryPoint = "EnumJobsW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool EnumJobs(
+        IntPtr hPrinter, uint FirstJob, uint NoJobs, uint Level, IntPtr pJob, uint cbBuf, out uint pcbNeeded, out uint pcReturned);
+
+    [LibraryImport(WinSpool, EntryPoint = "SetJobW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetJob(IntPtr hPrinter, uint JobId, uint Level, IntPtr pJob, uint Command);
+
     [LibraryImport(WinSpool, EntryPoint = "DocumentPropertiesW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int DocumentProperties(IntPtr hwnd, IntPtr hPrinter, string pDeviceName, IntPtr pDevModeOutput, IntPtr pDevModeInput, int fMode);
 
@@ -290,6 +309,7 @@ internal static partial class Win32NativeMethods
                         info.pLocation ?? string.Empty,
                         info.pComment ?? string.Empty,
                         (PrinterAttributes)info.Attributes,
+                        (PrinterStatus)info.Status,
                         string.Equals(info.pPrinterName, defaultName, StringComparison.OrdinalIgnoreCase)));
                 }
 
@@ -334,8 +354,15 @@ internal static partial class Win32NativeMethods
         string Location,
         string Comment,
         PrinterAttributes Attributes,
+        PrinterStatus Status,
         bool IsDefault)
     {
+        /// <summary>Whether the spooler expects to print. A paused printer counts as offline, like in the CUPS adapter.</summary>
+        public bool IsOnline =>
+            !Attributes.HasFlag(PrinterAttributes.PRINTER_ATTRIBUTE_WORK_OFFLINE)
+            && (Status & (PrinterStatus.PRINTER_STATUS_PAUSED | PrinterStatus.PRINTER_STATUS_OFFLINE
+                | PrinterStatus.PRINTER_STATUS_NOT_AVAILABLE | PrinterStatus.PRINTER_STATUS_SERVER_OFFLINE)) == 0;
+
         public bool IsNetwork => Attributes.HasFlag(PrinterAttributes.PRINTER_ATTRIBUTE_NETWORK);
     }
 
@@ -354,6 +381,8 @@ internal static partial class Win32NativeMethods
 
     internal const short DMCOLOR_MONOCHROME = 1;
     internal const short DMCOLOR_COLOR = 2;
+
+    internal const uint JOB_CONTROL_DELETE = 5;
 
     internal const int DM_OUT_BUFFER = 0x00000002;
 

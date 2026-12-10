@@ -36,6 +36,8 @@ Changes in the lextudio fork that users notice, compared with upstream `0.1.0-al
   - `PrintAsync` returns when the job is submitted. It could block for up to a minute.
   - Job events use the real status of the job, and a job that leaves the queue is reported as completed.
   - A printer chosen with `PrintOptions.PrinterName` is also the one whose capabilities are used.
+  - The adapter lists, reads and cancels jobs through `IPrintJobAdapter`, like the CUPS adapter.
+  - `PrinterInfo.IsOnline` is false for a printer that is offline or paused. It was always true.
   - N-up, booklet and poster jobs no longer change the user's settings of the printer while they print.
 
 ### Removed
