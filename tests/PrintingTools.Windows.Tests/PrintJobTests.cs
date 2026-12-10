@@ -81,7 +81,10 @@ public class PrintJobTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
         var adapter = new Win32PrintAdapter();
         IPrintJobAdapter jobs = adapter;
-        Assert.True((await adapter.GetPrintersAsync(timeout.Token)).Single(p => p.Name == PdfPrinterFactAttribute.Printer).IsOnline);
+        // The printer is local and not shared, like most are.
+        var printers = await adapter.GetPrintersAsync(timeout.Token);
+        Assert.Contains(PdfPrinterFactAttribute.Printer, printers.Select(p => p.Name));
+        Assert.True(printers.Single(p => p.Name == PdfPrinterFactAttribute.Printer).IsOnline);
 
         int id;
         Assert.True(OpenPrinter(printer.Value, out var opened, IntPtr.Zero));

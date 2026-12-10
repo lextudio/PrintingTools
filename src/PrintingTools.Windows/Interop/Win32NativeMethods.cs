@@ -17,8 +17,7 @@ internal static partial class Win32NativeMethods
     {
         PRINTER_ENUM_LOCAL = 0x00000002,
         PRINTER_ENUM_CONNECTIONS = 0x00000004,
-        PRINTER_ENUM_NETWORK = 0x00000040,
-        PRINTER_ENUM_SHARED = 0x00000020
+        PRINTER_ENUM_NETWORK = 0x00000040
     }
 
     [Flags]
@@ -268,7 +267,8 @@ internal static partial class Win32NativeMethods
 
     internal static IReadOnlyList<Win32Printer> EnumeratePrinters()
     {
-        var flags = PrinterEnumFlags.PRINTER_ENUM_LOCAL | PrinterEnumFlags.PRINTER_ENUM_CONNECTIONS | PrinterEnumFlags.PRINTER_ENUM_SHARED;
+        // PRINTER_ENUM_SHARED would not add the shared printers but leave out all others.
+        var flags = PrinterEnumFlags.PRINTER_ENUM_LOCAL | PrinterEnumFlags.PRINTER_ENUM_CONNECTIONS;
         const uint level = 2;
 
         if (!EnumPrinters(flags, null, level, IntPtr.Zero, 0, out var bytesNeeded, out _))
