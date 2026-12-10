@@ -26,15 +26,14 @@ internal static class XpsPrintJob
     private static uint Submit(string printerName, string jobName, byte[] xps, string? outputFile, CancellationToken cancellationToken)
     {
         using var completion = new ManualResetEvent(false);
+        // No ticket stream means the queue's own defaults; one closed without data fails the job as a malformed ticket.
         Marshal.ThrowExceptionForHR(StartXpsPrintJob(
             printerName, jobName, outputFile, IntPtr.Zero, completion.SafeWaitHandle.DangerousGetHandle(), null, 0,
-            out var job, out var document, out var ticket));
+            out var job, out var document, IntPtr.Zero));
         try
         {
             try
             {
-                // An unwritten ticket stream means the queue's own defaults.
-                Marshal.ThrowExceptionForHR(ticket.Close());
                 for (var offset = 0; offset < xps.Length;)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -70,7 +69,6 @@ internal static class XpsPrintJob
         }
         finally
         {
-            Marshal.ReleaseComObject(ticket);
             Marshal.ReleaseComObject(document);
             Marshal.ReleaseComObject(job);
         }
@@ -87,7 +85,7 @@ internal static class XpsPrintJob
         uint printablePagesOnCount,
         out IXpsPrintJob xpsPrintJob,
         out IXpsPrintJobStream documentStream,
-        out IXpsPrintJobStream printTicketStream);
+        IntPtr printTicketStream);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct XpsJobStatus
