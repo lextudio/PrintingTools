@@ -21,7 +21,7 @@ Layer-by-layer progress, removed pieces, and known gaps:
 | Component | UI framework | State |
 | --- | --- | --- |
 | `PrintingTools.Core` | none | Tested. No Avalonia or Skia reference: geometry, content model (`IPrintContent`), pagination, preview model, ticket/capability/option models, diagnostics, and the `IPrintRenderService` hook that the UI layer implements. |
-| `PrintingTools.Cups` | none | Tested against an in-process fake CUPS server, and in CI through the real CUPS of Linux and macOS to a virtual printer. Managed IPP/1.1 client (no libcups); submits `application/pdf` through Validate-Job + Print-Job and lists, follows and cancels jobs. Covers Linux and macOS. |
+| `PrintingTools.Cups` | none | Tested against an in-process fake CUPS server, and in CI through the real CUPS of Linux to a virtual printer. macOS is tested on a Mac, without that printer. Managed IPP/1.1 client (no libcups); submits `application/pdf` through Validate-Job + Print-Job and lists, follows and cancels jobs. Covers Linux and macOS. |
 | `PrintingTools.Documents` | none | Tested. Lays out text, tables and images (`ReportDocument`) and renders them (`DocumentRenderService`) as vector PDF and XPS with embedded font subsets. For console apps, services and containers. |
 | `PrintingTools.Windows` | none | Tested in CI through the real Windows spooler to Microsoft Print to PDF. Win32 queue discovery, capability inspection, submission through the XPS Print API, and job monitoring; copies, duplex, colour and paper go along as a print ticket; rendering arrives as an injected `IPrintRenderService`. |
 | `PrintingTools.Wpf` | WPF (LibreWPF) | Tested against a LibreWPF checkout, outside CI. `WpfVisualContent`, `PrintLayout` attached properties, and `WpfRenderService` (bitmaps, XPS, raster PDF). Page setup and preview dialogs are not written yet. |
@@ -103,9 +103,9 @@ the bitmap and PDF tests need a GPU device. PORTING.md lists what they cover.
 [`ci.yml`](https://github.com/lextudio/PrintingTools/blob/openavalon/.github/workflows/ci.yml) runs on pushes to any
 branch, on pull requests, and on demand:
 
-- restores and builds `PrintingTool.sln`, then runs the Core, CUPS, Documents, and Windows test projects on Ubuntu, macOS, and
-  Windows;
-- prints a document through each system's own print service: to `ippeveprinter` behind CUPS on Ubuntu and macOS, and to
+- restores and builds `PrintingTool.sln`, then runs the Core, CUPS, Documents, and Windows test projects on Ubuntu and
+  Windows; macOS is tested on a maintainer's Mac;
+- prints a document through each system's own print service: to `ippeveprinter` behind CUPS on Ubuntu, and to
   Microsoft Print to PDF on Windows;
 - builds the Lunet documentation site from `site/`;
 - packs `LeXtudio.PrintingTools.Core`, `LeXtudio.PrintingTools.Cups`, `LeXtudio.PrintingTools.Documents`, and

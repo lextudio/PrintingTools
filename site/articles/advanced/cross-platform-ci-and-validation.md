@@ -8,7 +8,7 @@ title: "Cross-Platform CI and Validation"
 
 | Workflow | Runs | Purpose |
 | --- | --- | --- |
-| `ci.yml` | On every push and pull request | Builds and tests on Ubuntu, macOS and Windows, builds this site, and packs the packages |
+| `ci.yml` | On every push and pull request | Builds and tests on Ubuntu and Windows, builds this site, and packs the packages |
 | `release.yml` | On `v*` tags | Builds, tests and packs, and attaches the packages to the GitHub release |
 | `docs.yml` | Manually | Publishes this site to GitHub Pages |
 
@@ -18,8 +18,10 @@ Most tests use fakes and need no printer. Three print through the real print sys
 
 | System | Test | Printer |
 | --- | --- | --- |
-| Ubuntu, macOS | `RealCupsTests` | `ippeveprinter`, a virtual printer that accepts only PDF |
+| Ubuntu | `RealCupsTests` | `ippeveprinter`, a virtual printer that accepts only PDF |
 | Windows | `WindowsConvertsTheXpsForTheDriver`, `PrintsWithTheRequestedPaperAndReportsTheEnd` | Microsoft Print to PDF |
+
+CI does not run on macOS. The tests run on a maintainer's Mac instead, where `RealCupsTests` is skipped.
 
 On a developer's computer they are skipped when their printer is missing. The script that creates the CUPS printer,
 `.github/scripts/setup-cups-printer.sh`, changes the CUPS configuration and the default printer. Do not run it on a computer you use.

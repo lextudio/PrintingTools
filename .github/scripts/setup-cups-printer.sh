@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gives a CI runner (Ubuntu or macOS) a CUPS queue whose printer is ippeveprinter, which keeps every job it receives as a file.
+# Gives an Ubuntu CI runner, or a Mac kept for testing, a CUPS queue whose printer is ippeveprinter, which keeps every job it receives as a file.
 # Changes the machine's CUPS configuration, so do not run it on a computer you use.
 # Usage: setup-cups-printer.sh <queue> <work-directory>
 set -euo pipefail

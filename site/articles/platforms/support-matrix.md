@@ -17,7 +17,7 @@ title: "Support Matrix"
 | List and cancel jobs | No | Yes | Yes |
 | Print dialog | Yes, not tested | No | No |
 | Create PDF and XPS files | Yes | Yes | Yes |
-| Tested in CI with | Microsoft Print to PDF | A virtual IPP printer | A virtual IPP printer |
+| Tested in CI with | Microsoft Print to PDF | Not in CI | A virtual IPP printer |
 
 No physical printer has been tested yet on any system.
 

@@ -14,7 +14,8 @@ connection, the default printer and what is sent. This page lists what differs.
 
 ## Verification
 
-CI prints on macOS through the real CUPS server to a virtual printer that accepts only PDF. No physical printer has been tested yet.
+The tests run on a maintainer's Mac, against a fake CUPS server. Printing through the real CUPS server to a virtual printer was last
+tested in CI in December 2026. No physical printer has been tested yet.
 
 ## Related
 

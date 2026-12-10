@@ -27,7 +27,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS is tested on a maintainer's Mac (see AGENTS.md), because its hosted runners are often not available.
+        os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -50,7 +51,7 @@ jobs:
 
       # One CUPS adapter test prints through the real CUPS server to a virtual printer.
       - name: Set up the CUPS printer
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         run: |
           .github/scripts/setup-cups-printer.sh PrintingToolsCI "$RUNNER_TEMP/cups"
           echo "PRINTINGTOOLS_CUPS_QUEUE=PrintingToolsCI" >> "$GITHUB_ENV"
@@ -68,7 +69,7 @@ jobs:
           pdftotext "$RUNNER_TEMP"/cups/spool/*.pdf - | tee /dev/stderr | grep -F "Printed without a UI framework."
 
       - name: Show the CUPS logs
-        if: failure() && runner.os != 'Windows'
+        if: failure() && runner.os == 'Linux'
         run: |
           tail -n 100 "$RUNNER_TEMP/cups/printer.log" || true
           lpstat -W all -o || true
