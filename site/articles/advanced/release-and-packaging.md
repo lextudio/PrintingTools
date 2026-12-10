@@ -4,27 +4,31 @@ title: "Release and Packaging"
 
 # Release and Packaging
 
-PrintingTools is intended to ship as six NuGet packages.
+## Packages
 
-## Published package set
+- `LeXtudio.PrintingTools.Core`
+- `LeXtudio.PrintingTools.Cups`
+- `LeXtudio.PrintingTools.Documents`
+- `LeXtudio.PrintingTools.Windows`
 
-- `PrintingTools`
-- `PrintingTools.Core`
-- `PrintingTools.UI`
-- `PrintingTools.Windows`
-- `PrintingTools.MacOS`
-- `PrintingTools.Linux`
+`PrintingTools.Wpf` is not packed, because it compiles against a LibreWPF checkout.
 
-## Packaging expectations
+The package ids start with `LeXtudio.` because `PrintingTools.Core` and `PrintingTools.Windows` on nuget.org belong to the original
+project. Assemblies and namespaces have no prefix.
 
-- package metadata comes from `Directory.Build.props`
-- symbol packages are generated as `.snupkg`
-- the macOS package must contain `runtimes/osx/native/PrintingToolsMacBridge.dylib`
-- release publishing requires `NUGET_API_KEY`
+The common metadata and the version are in `Directory.Build.props`. Each package contains the README and the license, and has a
+symbol package.
 
-## Release workflow behavior
+## Release
 
-`release.yml` runs on tags matching `v*`, extracts the version from the tag name, packs all publishable projects, verifies the expected package set, and publishes to NuGet when credentials are present.
+Pushing a tag such as `v0.1.0` runs `release.yml`. It takes the version from the tag, runs the tests, and attaches the packages to the
+GitHub release. It does not publish to nuget.org.
+
+## Build the packages locally
+
+```bash
+dotnet pack PrintingTool.sln -c Release -o packages
+```
 
 ## Related
 

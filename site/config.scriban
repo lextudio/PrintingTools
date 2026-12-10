@@ -3,19 +3,19 @@ extend "lunet-io/templates"
 
 template_theme_default_mode = "system"
 
-site_project_baseurl = "https://wieslawsoltes.github.io"
+site_project_baseurl = "https://lextudio.github.io"
 site_project_basepath = environment == "dev" ? "" : "/PrintingTools"
 site_project_name = "PrintingTools"
-site_project_description = "Cross-platform printing toolkit for Avalonia and .NET applications."
+site_project_description = "Printing for .NET without a UI framework, on Windows, macOS and Linux."
 site_project_logo_path = "/images/logo.svg"
 site_project_social_banner_path = "/images/logo.svg"
-site_project_package_id = "PrintingTools"
-site_project_github_user = "wieslawsoltes"
+site_project_package_id = "LeXtudio.PrintingTools.Core"
+site_project_github_user = "lextudio"
 site_project_github_repo = "PrintingTools"
-site_project_owner_name = "Wieslaw Soltes"
-site_project_owner_alias = "wieslawsoltes"
-site_project_owner_url = "https://github.com/wieslawsoltes"
-site_project_twitter_user = "wieslawsoltes"
+site_project_owner_name = "LeXtudio Inc."
+site_project_owner_alias = "lextudio"
+site_project_owner_url = "https://github.com/lextudio"
+site_project_twitter_user = "lextudio"
 
 site_project_init
 
@@ -89,21 +89,5 @@ with api.dotnet
             name: "PrintingTools.Windows",
             path: "../src/PrintingTools.Windows/PrintingTools.Windows.csproj"
         }
-    ]
-    external_apis = [
-        { assembly: "Avalonia", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.Base", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.Controls", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.DesignerSupport", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.Dialogs", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.Markup", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.Markup.Xaml", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.MicroCom", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.Native", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.OpenGL", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.Remote.Protocol", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.Skia", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.Win32", url: "https://api-docs.avaloniaui.net/docs" },
-        { assembly: "Avalonia.X11", url: "https://api-docs.avaloniaui.net/docs" }
     ]
 end

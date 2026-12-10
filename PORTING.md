@@ -6,7 +6,7 @@ see `LICENSE`; the original copyright notice stays).
 
 ## Layers
 
-| Package | UI framework | Status |
+| Project | UI framework | Status |
 |---|---|---|
 | `PrintingTools.Core` | none | **Done.** No Avalonia/Skia reference. Geometry (`PrintingTools.Core.Geometry`), `IPrintContent` model (visual-tree content is opaque; N-up sheets, poster tiles and blank pages are data), `IPrintRenderService` for bitmaps/XPS/PDF, pagination, ticket/capability/option models. |
 | `PrintingTools.Windows` | none | **Done (CI prints through the real Windows spooler to "Microsoft Print to PDF" and checks that a PDF comes out; no physical printer yet).** Win32 queue discovery, capability inspection and job monitoring are unchanged; XPS goes through the XPS Print API (`StartXpsPrintJob`), which converts it for every driver, instead of being written to the queue as RAW data, and finished XPS documents are accepted through `IPrintDocumentSubmitter`. Known gap: copies, duplex, colour and paper from the ticket are not sent. The Skia XPS/PDF exporters are gone and the adapter takes an `IPrintRenderService` (`Win32PrintAdapterFactory(renderService)`). No Skia or Avalonia package reference. |

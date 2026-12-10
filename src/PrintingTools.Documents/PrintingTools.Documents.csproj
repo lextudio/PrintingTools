@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
-    <PackageId>PrintingTools.Documents</PackageId>
+    <PackageId>LeXtudio.PrintingTools.Documents</PackageId>
     <Description>Documents without a UI framework for PrintingTools: text, tables and images laid out into pages and written as vector PDF or XPS with embedded font subsets. For console apps, services and containers.</Description>
     <PackageTags>printing;pdf;xps;console;headless;cross-platform</PackageTags>
   </PropertyGroup>

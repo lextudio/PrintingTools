@@ -4,42 +4,63 @@ title: "Pagination and Layout Model"
 
 # Pagination and Layout Model
 
-PrintingTools separates document construction from pagination and output formatting.
+Pagination turns a <xref:PrintingTools.Core.PrintDocument> into a list of <xref:PrintingTools.Core.PrintPage>. It only
+calculates. A renderer draws the result later.
 
-## Main building blocks
+## Units
 
-- <xref:PrintingTools.Core.PrintDocument> packages printable visuals or enumerators.
-- <xref:PrintingTools.Core.Pagination.IPrintPaginator> decides how pages are split and expanded.
-- <xref:PrintingTools.Core.PrintPage> and <xref:PrintingTools.Core.PrintPageMetrics> capture the actual page geometry.
-- <xref:PrintingTools.Core.PrintOptions> controls margins, paper size, page ranges, and layout modes.
+Content, page settings and metrics use device-independent pixels, 96 to the inch. Three places differ:
 
-## Layout modes
+| Type | Unit |
+| --- | --- |
+| `PrintOptions.PaperSize` and `Margins` | Inches |
+| `ReportOptions.Margins` | Inches |
+| <xref:PrintingTools.Core.PageMediaSize> | Points, 72 to the inch |
 
-<xref:PrintingTools.Core.PrintLayoutKind> currently supports:
+## Steps
 
-- `Standard`
-- `NUp`
-- `Booklet`
-- `Poster`
+1. The content gets the paper, orientation and margins of the <xref:PrintingTools.Core.PrintOptions>. Margins in the content's own
+   <xref:PrintingTools.Core.PrintLayoutHints> take precedence, unless `UsePrintableArea` is false.
+2. Content that is taller than the page continues on the next one. Content that is wider is cut off, so scale it to fit.
+3. `PageRange` selects pages. The numbers refer to these pages, before they are arranged on sheets.
+4. `LayoutKind` arranges the pages on sheets.
 
-Platform adapters consume the normalized layout metadata rather than inventing their own per-platform rules.
+Pages of a `ReportDocument` already include their margins and fit the paper, so steps 1 and 2 do not change them.
 
-## Layout hints
+## Layouts
 
-<xref:PrintingTools.Core.PrintLayoutHints> lets you annotate visuals with printable metadata such as page breaks, page names, and layout-affecting hints. Those hints feed the default paginator and remain available to custom paginator implementations.
+<xref:PrintingTools.Core.PrintLayoutKind> has four values:
 
-## Page metrics
+| Layout | Result | Options |
+| --- | --- | --- |
+| `Standard` | One page per sheet | |
+| `NUp` | Several smaller pages on one sheet | `NUpRows`, `NUpColumns`, `NUpOrder` |
+| `Booklet` | Two pages side by side, in the order for folding. Blank pages fill up to a multiple of four. | |
+| `Poster` | One page enlarged across several sheets | `PosterTileCount` |
 
-<xref:PrintingTools.Core.PrintPageMetrics> normalizes:
+```csharp
+var request = report.CreatePrintRequest();
+request.Options!.LayoutKind = PrintLayoutKind.NUp;
+request.Options.NUpRows = 2;
+request.Options.NUpColumns = 2;
+```
 
-- logical page size
-- pixel page size
-- content rectangle after margins
-- content offsets used when a single visual expands to multiple pages
+### Booklets
 
-That shared model keeps preview thumbnails, vector export, and native print output aligned.
+A booklet must be printed on both sides. Set `Ticket.Duplex` yourself, and print a short document first to see which edge your
+printer needs. The Windows adapter does not send the ticket, so choose duplex in the printer's own settings there.
+
+### Posters
+
+`PosterTileCount` is the most sheets to use for one page. Only square grids keep the proportions, so 4 to 8 gives 4 sheets, 9 to
+15 gives 9, and less than 4 prints the page at its normal size.
+
+## Options without effect
+
+Some members of `PrintOptions` come from the original project, and no adapter in this repository reads them: `CollectPreviewFirst`,
+`UseManagedPdfExporter`, `ColorSpacePreference`, `ShowPageLayoutDialog` and `EnableSelection`.
 
 ## Related
 
 - [Previews, Rendering, and Diagnostics](previews-rendering-and-diagnostics.md)
-- [Page Setup and Preview UI](../guides/page-setup-and-preview-ui.md)
+- [Adapter Extensibility](../advanced/adapter-extensibility.md)

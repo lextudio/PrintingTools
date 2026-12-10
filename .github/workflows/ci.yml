@@ -170,7 +170,7 @@ jobs:
       - name: Verify packages
         run: |
           set -euo pipefail
-          for package in PrintingTools.Core PrintingTools.Cups PrintingTools.Documents PrintingTools.Windows; do
+          for package in LeXtudio.PrintingTools.Core LeXtudio.PrintingTools.Cups LeXtudio.PrintingTools.Documents LeXtudio.PrintingTools.Windows; do
             ls artifacts/packages/"$package".*.nupkg
             ls artifacts/packages/"$package".*.snupkg
             unzip -l artifacts/packages/"$package".*.nupkg | grep -F "README.md"

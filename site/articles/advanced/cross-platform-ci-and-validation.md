@@ -4,29 +4,44 @@ title: "Cross-Platform CI and Validation"
 
 # Cross-Platform CI and Validation
 
-The repository validates both the code and the shipped artifacts in GitHub Actions.
+## Workflows
 
-## Main workflows
+| Workflow | Runs | Purpose |
+| --- | --- | --- |
+| `ci.yml` | On every push and pull request | Builds and tests on Ubuntu, macOS and Windows, builds this site, and packs the packages |
+| `release.yml` | On `v*` tags | Builds, tests and packs, and attaches the packages to the GitHub release |
+| `docs.yml` | Manually | Publishes this site to GitHub Pages |
 
-| Workflow | Purpose |
-| --- | --- |
-| `ci.yml` | Restore, build, test, run harnesses, validate docs, and verify package packing. |
-| `release.yml` | Build release packages on tags, verify package contents, and publish to NuGet. |
-| `docs.yml` | Build and publish the Lunet documentation site to GitHub Pages on the primary branch. |
+## Tests that print
 
-## CI stages
+Most tests use fakes and need no printer. Two print through the real print system, and CI fails when they cannot run:
 
-- cross-platform managed build and test
-- macOS native bridge validation
-- platform harness execution
-- docs site build
-- NuGet pack verification
+| System | Test | Printer |
+| --- | --- | --- |
+| Ubuntu, macOS | `RealCupsTests` | `ippeveprinter`, a virtual printer that accepts only PDF |
+| Windows | `WindowsConvertsTheXpsForTheDriver` | Microsoft Print to PDF |
 
-## Why the harness jobs are separate
+On a developer's computer they are skipped when their printer is missing. The script that creates the CUPS printer,
+`.github/scripts/setup-cups-printer.sh`, changes the CUPS configuration and the default printer. Do not run it on a computer you use.
 
-Each harness needs a native OS environment and platform-specific prerequisites. Splitting them out makes failures easier to isolate and preserves artifacts such as logs, metrics, and generated PDFs.
+## Run the tests
+
+```bash
+dotnet test tests/PrintingTools.Core.Tests
+dotnet test tests/PrintingTools.Documents.Tests
+dotnet test tests/PrintingTools.Cups.Tests
+dotnet test tests/PrintingTools.Windows.Tests
+```
+
+The CUPS tests can take about three minutes on a Mac. The WPF tests need a LibreWPF checkout and do not run in CI.
+
+## Not covered
+
+- Physical printers.
+- The conversion to printer languages other than PDF.
+- The look of XPS files in a viewer. Their structure is tested.
 
 ## Related
 
-- [Harness Baselines and Golden Metrics](harness-baselines-and-golden-metrics.md)
+- [Release and Packaging](release-and-packaging.md)
 - [Lunet Docs Pipeline](../reference/lunet-docs-pipeline.md)

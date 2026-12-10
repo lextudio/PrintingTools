@@ -4,36 +4,19 @@ title: "macOS"
 
 # macOS
 
-`PrintingTools.MacOS` bridges Avalonia into AppKit and Quartz through a packaged native library.
+macOS prints through CUPS, so it uses the same package as Linux: `PrintingTools.Cups`. The [Linux](linux.md) page describes the
+connection, the default printer and what is sent. This page lists what differs.
 
-## Supported environment
+- macOS starts the CUPS server on demand when an app connects through its domain socket. The adapter does this, so the server does
+  not need to run before.
+- There is no print panel, page setup panel or native preview.
+- Sandboxed apps have not been tested.
 
-- macOS 12 or later
-- Intel and Apple Silicon
-- desktop or sandboxed applications, provided the correct entitlements are present
+## Verification
 
-## Feature snapshot
-
-| Capability | Status |
-| --- | --- |
-| Printer discovery | Supported |
-| Print panel | Supported |
-| Page layout dialog | Supported |
-| Native preview hosting | Supported |
-| Quartz-backed PDF output | Supported |
-| Headless CI mode | Supported |
-
-## Sandbox notes
-
-- Enable print entitlement support for sandboxed apps.
-- Use user-selected or container-safe paths for PDF export.
-- Headless CI runs should skip interactive dialogs and rely on `PdfOutputPath`.
-
-## Native bridge
-
-The package includes `PrintingToolsMacBridge.dylib` under `runtimes/osx/native`. When building from source on macOS, the bridge is rebuilt before the managed project compiles.
+CI prints on macOS through the real CUPS server to a virtual printer that accepts only PDF. No physical printer has been tested yet.
 
 ## Related
 
-- [Page Setup and Preview UI](../guides/page-setup-and-preview-ui.md)
+- [Linux](linux.md)
 - [Support Matrix](support-matrix.md)

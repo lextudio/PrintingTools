@@ -1,8 +1,8 @@
 name: Release
 
 # Fork release: builds, tests, and packs the four packages this fork ships, then attaches them to the GitHub
-# release for the tag. Nothing is published to NuGet: the PrintingTools.* package IDs on nuget.org belong to
-# upstream, so publishing has to be agreed with the upstream owners first.
+# release for the tag. Nothing is published to NuGet yet. The fork's package IDs start with LeXtudio., because the
+# PrintingTools.* IDs on nuget.org belong to upstream.
 
 on:
   push:
@@ -65,7 +65,7 @@ jobs:
       - name: Verify packages
         run: |
           set -euo pipefail
-          for package in PrintingTools.Core PrintingTools.Cups PrintingTools.Documents PrintingTools.Windows; do
+          for package in LeXtudio.PrintingTools.Core LeXtudio.PrintingTools.Cups LeXtudio.PrintingTools.Documents LeXtudio.PrintingTools.Windows; do
             ls artifacts/packages/"$package".*.nupkg
             ls artifacts/packages/"$package".*.snupkg
             unzip -l artifacts/packages/"$package".*.nupkg | grep -F "README.md"

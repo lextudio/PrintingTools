@@ -4,35 +4,56 @@ title: "Previews, Rendering, and Diagnostics"
 
 # Previews, Rendering, and Diagnostics
 
-The preview and diagnostics pipeline is shared across all adapters.
+## Renderers
 
-## Preview model
+An <xref:PrintingTools.Core.Rendering.IPrintRenderService> draws pages. Each renderer draws its own content types:
 
-<xref:PrintingTools.Core.PrintPreviewModel> contains paginated pages plus optional rendered assets. `PrintingTools.UI` consumes this model directly, and platform-specific preview hosts can do the same.
+| Renderer | Content | PDF | XPS | Bitmaps |
+| --- | --- | --- | --- | --- |
+| `DocumentRenderService` | `ReportDocument` pages | Vector | Vector | Not supported |
+| `WpfRenderService` | WPF visuals | One image per page | Yes | Yes |
 
-## Rendering pipeline
+The CUPS adapter asks for a PDF, and the Windows adapter for an XPS package. Content that the renderer cannot draw fails with
+`NotSupportedException` before anything is sent.
 
-<xref:PrintingTools.Core.Rendering.PrintRenderPipeline> coordinates page collection, bitmap generation, and vector-document creation. The goal is simple: preview and final print should use the same page list and rendering assumptions.
+## Previews
 
-## Vector vs raster
+With `DocumentRenderService`, create the PDF and show it in a PDF viewer. It contains the same pages as the print:
 
-- Use vector rendering when you want smaller, higher-fidelity output.
-- Use raster rendering when legacy drivers or environments cannot reliably consume vector payloads.
+```csharp
+var session = await manager.RequestSessionAsync(report.CreatePrintRequest());
+var pages = PrintRenderPipeline.CollectPages(session, new Vector(96, 96));
+byte[] pdf = renderer.CreatePdf(pages);
+```
 
-`PrintOptions.UseVectorRenderer` is the top-level switch, while <xref:PrintingTools.Core.Rendering.IVectorPageRenderer> allows platform packages to plug in their own vector exporters.
+`PrintRenderPipeline` is in `PrintingTools.Core.Rendering` and `Vector` in `PrintingTools.Core.Geometry`. `CollectPages` applies
+the page range and the N-up, booklet or poster layout.
+
+With a renderer that creates bitmaps, `CreatePreviewAsync` returns a <xref:PrintingTools.Core.PrintPreviewModel> with one image per
+sheet at 144 DPI. It also contains the PDF when `PrintOptions.UseVectorRenderer` is true. `DocumentRenderService` cannot create
+bitmaps, so there the call throws `NotSupportedException`.
+
+PrintingTools has no preview window.
 
 ## Diagnostics
 
-<xref:PrintingTools.Core.PrintDiagnostics> is the shared event hub for warnings, trace messages, and failures. Configure it through `PrintingToolsOptions.DiagnosticSink` or register additional sinks explicitly.
+Problems that do not stop the app are reported to <xref:PrintingTools.Core.PrintDiagnostics>. Register a sink, or set
+`PrintingToolsOptions.DiagnosticSink`:
 
-Typical diagnostic categories include:
+```csharp
+PrintDiagnostics.RegisterSink(e => Console.Error.WriteLine($"[{e.Category}] {e.Message} {e.Exception?.Message}"));
+```
 
-- pagination and page-metric normalization
-- vector document generation
-- platform adapter capability downgrades
-- CUPS, Win32, or AppKit integration failures
+| Category | Reports |
+| --- | --- |
+| `CupsPrintAdapter` | No connection to CUPS, queues with unusable attributes, jobs without a printer |
+| `Win32PrintAdapter` | Failed spooler calls, dialog problems, the status of jobs |
+| `Documents` | Installed fonts that cannot be used, characters that no font has |
+
+Register the sink before looking for the cause of a problem. On Windows many failures are reported only here and through
+`JobStatusChanged`.
 
 ## Related
 
-- [Samples and Harnesses](../guides/samples-and-harnesses.md)
-- [Cross-Platform CI and Validation](../advanced/cross-platform-ci-and-validation.md)
+- [Print Session Lifecycle](print-session-lifecycle.md)
+- [Troubleshooting](../guides/troubleshooting.md)

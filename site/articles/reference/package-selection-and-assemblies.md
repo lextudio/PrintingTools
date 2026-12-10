@@ -4,25 +4,26 @@ title: "Package Selection and Assemblies"
 
 # Package Selection and Assemblies
 
-## Package map
-
-| Package | Assembly | Primary concern |
-| --- | --- | --- |
-| `PrintingTools` | `PrintingTools` | Avalonia startup integration |
-| `PrintingTools.Core` | `PrintingTools.Core` | Sessions, options, tickets, pagination, preview, diagnostics |
-| `PrintingTools.UI` | `PrintingTools.UI` | Avalonia page setup and preview controls |
-| `PrintingTools.Windows` | `PrintingTools.Windows` | Win32 adapter and rendering helpers |
-| `PrintingTools.MacOS` | `PrintingTools.MacOS` | AppKit adapter, preview host, native bridge interop |
-| `PrintingTools.Linux` | `PrintingTools.Linux` | CUPS and GTK-backed Linux adapter |
-
-## Recommended combinations
-
-| Scenario | Package set |
+| Package | Assembly and namespace |
 | --- | --- |
-| Standard Avalonia desktop app | `PrintingTools` |
-| Desktop app with packaged preview UI | `PrintingTools` + `PrintingTools.UI` |
-| Headless export or integration tests | `PrintingTools.Core` + one platform package |
-| Platform-specific troubleshooting | The platform package alone, plus `PrintingTools.Core` transitively |
+| `LeXtudio.PrintingTools.Core` | `PrintingTools.Core` |
+| `LeXtudio.PrintingTools.Documents` | `PrintingTools.Documents` |
+| `LeXtudio.PrintingTools.Cups` | `PrintingTools.Cups` |
+| `LeXtudio.PrintingTools.Windows` | `PrintingTools.Windows` |
+
+Every package brings in `LeXtudio.PrintingTools.Core`. The packages are not on nuget.org yet; see
+[Installation](../getting-started/installation.md).
+
+| Scenario | Packages |
+| --- | --- |
+| Create PDF or XPS files | Documents |
+| Create and print documents on Linux or macOS | Documents and Cups |
+| Create and print documents on Windows | Documents and Windows |
+| Create and print documents on all systems | Documents, Cups and Windows |
+| Print finished PDF files on Linux or macOS | Cups |
+| Use your own content and renderer | Core and the adapters |
+
+All packages can be referenced on every system. An adapter factory returns null where its adapter does not work.
 
 ## Related
 

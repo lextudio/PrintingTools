@@ -1,7 +1,7 @@
 name: Docs
 
-# The documentation site still describes the upstream Avalonia package set, so it is deployed manually until the
-# articles are rewritten for this fork. For build validation on every change, see the Docs job in ci.yml.
+# Publishes the documentation site to GitHub Pages, only when started manually. For build validation on every change, see
+# the Docs job in ci.yml.
 
 on:
   workflow_dispatch:

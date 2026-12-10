@@ -24,23 +24,25 @@ PrintingTools uses Lunet for the documentation site and generated API reference.
 ./serve-docs.sh
 ```
 
+The build writes a warning such as `Unable to find xref` for each link to a type that does not exist. Fix these before committing.
+
 PowerShell equivalents are available as `build-docs.ps1`, `check-docs.ps1`, and `serve-docs.ps1`.
 
 ## API generation
 
 The generated API reference is built from:
 
-- `src/PrintingTools/PrintingTools.csproj`
 - `src/PrintingTools.Core/PrintingTools.Core.csproj`
-- `src/PrintingTools.UI/PrintingTools.UI.csproj`
+- `src/PrintingTools.Cups/PrintingTools.Cups.csproj`
+- `src/PrintingTools.Documents/PrintingTools.Documents.csproj`
 - `src/PrintingTools.Windows/PrintingTools.Windows.csproj`
-- `src/PrintingTools.MacOS/PrintingTools.MacOS.csproj`
-- `src/PrintingTools.Linux/PrintingTools.Linux.csproj`
+
+The list is in `site/config.scriban`.
 
 ## CI and deployment
 
 - `ci.yml` validates that the site builds successfully.
-- `docs.yml` publishes `site/.lunet/build/www` to GitHub Pages from the primary branch.
+- `docs.yml` publishes `site/.lunet/build/www` to GitHub Pages. It runs only when started manually.
 
 ## Output path
 

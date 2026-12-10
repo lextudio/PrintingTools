@@ -4,7 +4,7 @@ title: "Namespace: PrintingTools.Core"
 
 # Namespace: PrintingTools.Core
 
-`PrintingTools.Core` contains the shared abstraction layer used by every platform package.
+`PrintingTools.Core` has the types that every other package uses. It has no UI framework and does not draw.
 
 ## Functional groups
 
@@ -23,6 +23,21 @@ title: "Namespace: PrintingTools.Core"
 - <xref:PrintingTools.Core.PrintSession>
 - <xref:PrintingTools.Core.PrintPage>
 - <xref:PrintingTools.Core.PrintPageSettings>
+- <xref:PrintingTools.Core.PrintSessionBuilder>
+- <xref:PrintingTools.Core.PrintOptions>
+
+### Finished documents and jobs
+
+- <xref:PrintingTools.Core.IPrintDocumentSubmitter>
+- <xref:PrintingTools.Core.IPrintJobAdapter>
+- <xref:PrintingTools.Core.PrintJobInfo>
+
+### Content
+
+- <xref:PrintingTools.Core.IPrintContent>
+- <xref:PrintingTools.Core.NUpSheetContent>
+- <xref:PrintingTools.Core.PosterTileContent>
+- <xref:PrintingTools.Core.BlankPageContent>
 
 ### Tickets and capabilities
 
@@ -38,7 +53,7 @@ title: "Namespace: PrintingTools.Core"
 - <xref:PrintingTools.Core.Pagination.DefaultPrintPaginator>
 - <xref:PrintingTools.Core.PrintPreviewModel>
 - <xref:PrintingTools.Core.Rendering.PrintRenderPipeline>
-- <xref:PrintingTools.Core.Rendering.IVectorPageRenderer>
+- <xref:PrintingTools.Core.Rendering.IPrintRenderService>
 - <xref:PrintingTools.Core.Preview.IPrintPreviewProvider>
 
 ### Diagnostics and layout helpers

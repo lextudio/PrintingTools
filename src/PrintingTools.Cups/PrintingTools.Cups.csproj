@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
-    <PackageId>PrintingTools.Cups</PackageId>
+    <PackageId>LeXtudio.PrintingTools.Cups</PackageId>
     <Description>Managed CUPS/IPP adapter for PrintingTools on Linux and macOS: queue discovery, capabilities, and PDF job submission over IPP. No native code and no UI framework dependency.</Description>
     <PackageTags>printing;cups;ipp;linux;macos</PackageTags>
   </PropertyGroup>

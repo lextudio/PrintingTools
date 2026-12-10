@@ -11,10 +11,12 @@ framework.
 
 | Package | Use it to |
 | --- | --- |
-| `PrintingTools.Core` | Work with documents, pagination, print sessions and tickets. The other packages bring it in. |
-| `PrintingTools.Documents` | Lay out text, tables and images, and create PDF and XPS files. |
-| `PrintingTools.Cups` | Print on Linux and macOS. |
-| `PrintingTools.Windows` | Print on Windows. |
+| `LeXtudio.PrintingTools.Core` | Work with documents, pagination, print sessions and tickets. The other packages bring it in. |
+| `LeXtudio.PrintingTools.Documents` | Lay out text, tables and images, and create PDF and XPS files. |
+| `LeXtudio.PrintingTools.Cups` | Print on Linux and macOS. |
+| `LeXtudio.PrintingTools.Windows` | Print on Windows. |
+
+Assemblies and namespaces have no `LeXtudio.` prefix: the code still says `using PrintingTools.Core;`.
 
 `PrintingTools.Wpf` is available from source only and needs a LibreWPF checkout; see the repository's README.
 
@@ -31,7 +33,7 @@ No native libraries or command-line tools are needed on any system.
 
 ## Get the packages
 
-The fork's packages are not on nuget.org. `PrintingTools.Core` and `PrintingTools.Windows` there come from the upstream
+The fork's packages are not on nuget.org yet. `PrintingTools.Core` and `PrintingTools.Windows` there come from the upstream
 project and do not work with the code on this site.
 
 Clone the fork's `openavalon` branch:

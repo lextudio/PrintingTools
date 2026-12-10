@@ -4,7 +4,7 @@ title: "Guides"
 
 # Guides
 
-- [Page Setup and Preview UI](page-setup-and-preview-ui.md)
-- [Samples and Harnesses](samples-and-harnesses.md)
-- [Migration from WPF](migration-from-wpf.md)
+- [Console Sample](console-sample.md)
+- [Printing from WPF](printing-from-wpf.md)
+- [Migration from Upstream](migration-from-upstream.md)
 - [Troubleshooting](troubleshooting.md)

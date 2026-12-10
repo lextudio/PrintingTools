@@ -4,42 +4,39 @@ title: "Overview"
 
 # Overview
 
-`PrintingTools` is a multi-package printing toolkit for .NET 10 and Avalonia applications that need a consistent print workflow across Windows, macOS, and Linux.
+PrintingTools is a printing library for .NET 10 that does not depend on a UI framework. Console apps, services and desktop
+apps use the same API to find printers, lay out pages, create PDF and XPS files, and print on Windows, macOS and Linux.
 
-## What the project provides
+This site describes the [lextudio fork](https://github.com/lextudio/PrintingTools). The
+[original project](https://github.com/wieslawsoltes/PrintingTools) is built on Avalonia and has a different API.
 
-- A shared orchestration layer built around <xref:PrintingTools.Core.IPrintManager>, <xref:PrintingTools.Core.PrintRequest>, <xref:PrintingTools.Core.PrintSession>, and <xref:PrintingTools.Core.PrintPreviewModel>.
-- Platform adapters for Win32/XPS, AppKit/Quartz, and Linux CUPS or GTK-backed environments.
-- Optional Avalonia UI for page setup and preview windows through `PrintingTools.UI`.
-- CI-ready harnesses that exercise each platform path and validate metrics, accessibility, and golden output expectations.
+## What it does
 
-## Package selection
+- Lays out text, tables and images and writes vector PDF and XPS files, with <xref:PrintingTools.Documents.ReportDocument>.
+- Finds printers and reads what they can do, with <xref:PrintingTools.Core.IPrintManager>.
+- Prints through CUPS on Linux and macOS, and through the XPS Print API on Windows.
+- Arranges pages as N-up sheets, booklets and posters.
+- Reports how a job ends, and lists and cancels jobs on CUPS.
 
-| Scenario | Recommended packages |
-| --- | --- |
-| Avalonia app that wants automatic adapter selection | `PrintingTools` |
-| Avalonia app that also wants packaged dialogs and preview windows | `PrintingTools` + `PrintingTools.UI` |
-| Service or headless pipeline that only needs preview generation or PDF export | `PrintingTools.Core` + one platform package |
-| Adapter-specific development or diagnostics | `PrintingTools.Windows`, `PrintingTools.MacOS`, or `PrintingTools.Linux` directly |
+## What it does not do
 
-## End-to-end workflow
+- It has no preview window and no page setup dialog. Windows shows its own print dialog on request; CUPS has none.
+- `PrintingTools.Documents` does not shape text, so Arabic, Hebrew, Indic scripts and Thai do not print correctly.
+- `PrintingTools.Documents` does not create bitmaps. Show the PDF instead.
 
-1. Configure the project once at startup through <xref:PrintingTools.PrintingToolsAppBuilderExtensions> or <xref:PrintingTools.Core.PrintServiceRegistry>.
-2. Build a <xref:PrintingTools.Core.PrintDocument> from a visual or page enumerator.
-3. Wrap the document in a <xref:PrintingTools.Core.PrintRequest>.
-4. Ask <xref:PrintingTools.Core.IPrintManager> for a session with `RequestSessionAsync`.
-5. Optionally call `CreatePreviewAsync` to obtain a <xref:PrintingTools.Core.PrintPreviewModel>.
-6. Call `PrintAsync` to open a dialog or submit output directly, depending on `PrintOptions`.
+The [support matrix](../platforms/support-matrix.md) lists the limits of each system.
 
-## What is already covered in the repo
+## How printing works
 
-- Cross-platform NuGet packaging for six publishable assemblies.
-- GitHub Actions validation for restore, build, tests, harness execution, and package packing.
-- Generated API docs through Lunet `api.dotnet`.
-- Existing operational notes preserved under `docs/` for deeper design history and parity tracking.
+1. Create a document, for example with `ReportDocument`.
+2. Choose the adapter and the renderer once, with <xref:PrintingTools.Core.PrintServiceRegistry>.
+3. Turn the document into a <xref:PrintingTools.Core.PrintRequest> and ask the manager for a session.
+4. Call `PrintAsync`.
+
+To create a file, only the first step is needed: `ReportDocument` has `ToPdf()` and `ToXps()`.
 
 ## Read next
 
 - [Installation](installation.md)
-- [Quickstart Avalonia](quickstart-avalonia.md)
+- [Quickstart Headless](quickstart-headless.md)
 - [Architecture and Service Model](../concepts/architecture-and-service-model.md)

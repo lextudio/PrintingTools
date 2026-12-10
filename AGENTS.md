@@ -9,7 +9,8 @@ repository as the submodule `external/PrintingTools`.
 - Work ships from `openavalon`, the default branch. `main` mirrors upstream (`wieslawsoltes/PrintingTools`) and has none of the fork's code or
   documentation.
 - Push only when the user explicitly asks. Every push runs CI; a `v*` tag also creates a GitHub release.
-- Nothing is published to NuGet: the `PrintingTools.*` package ids there belong to upstream.
+- Nothing is published to NuGet yet. Package ids are `LeXtudio.PrintingTools.*`, because the `PrintingTools.*` ids there belong to
+  upstream. Projects, assemblies and namespaces keep the name `PrintingTools.*`.
 
 ## Layers
 
@@ -44,6 +45,7 @@ dotnet test tests/PrintingTools.Windows.Tests
   `.github/workflows/release.yml`, and into the README.
 - Record behaviour that users notice in [CHANGELOG.md](CHANGELOG.md), and update the state in README.md and PORTING.md when
   something gets verified or a gap closes.
-- In `site/`, only `articles/getting-started/installation.md` and `quickstart-headless.md` describe this fork. The rest of `site/`
-  and all of `docs/` are from upstream's Avalonia version: do not take current behaviour or APIs from them.
+- `site/` documents this fork: update its articles when behaviour or public API changes, and build it with `./build-docs.sh`, which
+  warns about links to types that do not exist.
+- `docs/` is an archive from upstream's Avalonia version: do not take current behaviour or APIs from it, and do not update it.
 - Comments and documentation are in English.

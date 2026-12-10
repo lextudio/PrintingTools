@@ -4,16 +4,27 @@ title: "Support Matrix"
 
 # Support Matrix
 
-| Platform / Environment | UI Dialogs | Print Backend | Managed PDF Export | Harness Coverage | Notes |
-| --- | --- | --- | --- | --- | --- |
-| Windows desktop | Native Win32 dialog | Win32 spooler | Yes | `Harness (Windows)` | Best current parity story for desktop deployments. |
-| macOS 14 | AppKit print panel | `NSPrintOperation` | Yes | `Harness (macOS)` | Headless CI path skips interactive UI. |
-| Ubuntu 22.04 | GTK or managed fallback | CUPS | Yes | `Harness (Linux)` | Portal-aware environment variables used in CI. |
-| Fedora 39 | Partial validation | CUPS | Yes | Planned | Additional portal and SELinux validation needed. |
-| Flatpak | Portal-backed | CUPS or portal path | Yes | Partial | Requires correct portal permissions and env vars. |
-| Snap | Managed fallback or portal path | CUPS | Yes | Planned | Requires interface wiring such as `cups-control`. |
-| Headless container | No UI | Mounted or reachable CUPS | Yes | Partial | Best suited for PDF generation and regression checks. |
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Package | `LeXtudio.PrintingTools.Windows` | `LeXtudio.PrintingTools.Cups` | `LeXtudio.PrintingTools.Cups` |
+| Print system | Spooler and XPS Print API | CUPS over IPP | CUPS over IPP |
+| List printers | Yes | Yes | Yes |
+| Capabilities | Approximate | Yes | Yes |
+| Print documents | Yes | Yes | Yes |
+| Copies, duplex, colour, paper | No | Yes | Yes |
+| Submit a finished document | XPS | PDF | PDF |
+| Follow a job | Up to a minute | Yes | Yes |
+| List and cancel jobs | No | Yes | Yes |
+| Print dialog | Yes | No | No |
+| Create PDF and XPS files | Yes | Yes | Yes |
+| Tested in CI with | Microsoft Print to PDF | A virtual IPP printer | A virtual IPP printer |
 
-## Maintenance note
+No physical printer has been tested yet on any system.
 
-Update this matrix whenever a new platform or packaging environment is validated. The matching harness job or manual log should remain the evidence source.
+N-up, booklet and poster layouts work the same everywhere, because the library arranges the pages itself.
+
+## Related
+
+- [Windows](windows.md)
+- [macOS](macos.md)
+- [Linux](linux.md)

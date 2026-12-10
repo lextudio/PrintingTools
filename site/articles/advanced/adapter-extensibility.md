@@ -4,30 +4,49 @@ title: "Adapter Extensibility"
 
 # Adapter Extensibility
 
-PrintingTools is intentionally layered so you can replace or extend parts of the pipeline without forking the whole stack.
+| To | Implement | Set it with |
+| --- | --- | --- |
+| Print through another system | <xref:PrintingTools.Core.IPrintAdapter> | `PrintingToolsOptions.AdapterFactory` |
+| Accept finished documents | <xref:PrintingTools.Core.IPrintDocumentSubmitter>, on the adapter | |
+| List and cancel jobs | <xref:PrintingTools.Core.IPrintJobAdapter>, on the adapter | |
+| Print content of another UI framework | <xref:PrintingTools.Core.IPrintContent> and <xref:PrintingTools.Core.Rendering.IPrintRenderService> | The adapter factory and `PrintingToolsOptions.RenderService` |
+| Change how documents become pages | <xref:PrintingTools.Core.Pagination.IPrintPaginator> | `PrintingToolsOptions.DefaultPaginator` |
 
-## Main extension points
+## Paginators
 
-| Type | Purpose |
-| --- | --- |
-| <xref:PrintingTools.Core.IPrintAdapter> | Implement a new backend for a different platform or environment. |
-| <xref:PrintingTools.Core.IPrintAdapterResolver> | Control how adapters are chosen for a request or session. |
-| <xref:PrintingTools.Core.Pagination.IPrintPaginator> | Replace the default page splitting strategy. |
-| <xref:PrintingTools.Core.Rendering.IVectorPageRenderer> | Plug in a custom vector exporter. |
-| <xref:PrintingTools.Core.Preview.IPrintPreviewProvider> | Provide native or specialized preview surfaces. |
-
-## Common customization pattern
-
-The safest way to inject custom behavior is through `PrintingToolsOptions`:
+This paginator prints only the odd pages:
 
 ```csharp
-PrintServiceRegistry.Configure(new PrintingToolsOptions
+using PrintingTools.Core;
+using PrintingTools.Core.Pagination;
+
+public sealed class OddPagesPaginator : IPrintPaginator
 {
-    AdapterFactory = () => new MyCustomAdapter(),
-    DefaultPaginator = new MyPaginator(),
-    DiagnosticSink = evt => Logger.LogInformation("[Printing] {Category}: {Message}", evt.Category, evt.Message)
-});
+    public IReadOnlyList<PrintPage> Paginate(PrintDocument document, PrintOptions options, CancellationToken cancellationToken = default) =>
+        DefaultPrintPaginator.Instance.Paginate(document, options, cancellationToken)
+            .Where((_, index) => index % 2 == 0)
+            .ToList();
+}
 ```
+
+The page range and the N-up, booklet and poster layouts are applied after the paginator.
+
+## Renderers
+
+A renderer receives pages that are already arranged. Besides its own content it has to draw what pagination creates:
+
+| Content | How to draw it |
+| --- | --- |
+| Your own content | Clip to `PrintPage.Metrics.ContentRect`, apply `Metrics.GetContentTransform()` |
+| <xref:PrintingTools.Core.NUpSheetContent> | Each tile in its `Bounds`, with the metrics of the tile |
+| <xref:PrintingTools.Core.PosterTileContent> | Clip to `ContentClip`, move to its corner, apply `GetSourceTransform()` |
+| <xref:PrintingTools.Core.BlankPageContent> | An empty page |
+
+- `CanRender` must return true for every type the renderer draws, including these.
+- Return an empty array from `CreatePdf` or `CreateXps` when the format is not supported. The CUPS adapter needs the PDF and the
+  Windows adapter the XPS.
+
+`PageComposer` in `PrintingTools.Documents` is a complete example.
 
 ## Related
 

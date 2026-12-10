@@ -4,32 +4,45 @@ title: "Linux"
 
 # Linux
 
-`PrintingTools.Linux` targets CUPS-backed printing environments and uses GTK or managed dialog fallbacks depending on what is available at runtime.
+`PrintingTools.Cups` sends print jobs to a CUPS server over IPP. It needs no native libraries and no commands such as `lp`.
 
-## Supported environment
+## Connection
 
-- CUPS 2.3 or newer
-- Ubuntu, Fedora, Arch, and other distributions with `lp` and `lpoptions`
-- GTK-backed desktops or headless/service environments
+The adapter connects through the domain socket of the local server, and falls back to TCP on `localhost:631`. `CUPS_SERVER` selects
+another server or socket, as it does for the CUPS commands. An app can also choose the server itself:
 
-## Feature snapshot
+```csharp
+using PrintingTools.Cups;
+using PrintingTools.Cups.Ipp;
 
-| Capability | Status |
-| --- | --- |
-| Printer discovery via CUPS utilities | Supported |
-| Capability discovery via `lpoptions` | Supported |
-| GTK dialog integration | Supported when available |
-| Managed dialog fallback | Supported |
-| Portal-aware execution | Supported via environment variables |
-| Managed PDF export plus `lp` submission | Supported |
+var client = new IppClient(new Uri("http://print-server:631/"));
+var adapter = new CupsPrintAdapterFactory(renderer, client).CreateAdapter();
+```
 
-## Runtime notes
+## Default printer
 
-- Export `GTK_USE_PORTAL=1` and `GIO_USE_PORTALS=1` for Flatpak and Snap-style environments.
-- When no display server is available, the adapter stays functional for non-interactive export workflows.
-- CUPS stderr is surfaced through diagnostics and should be preserved in logs.
+The adapter uses the first of these that exists: `LPDEST`, `PRINTER`, the user's `~/.cups/lpoptions`, `/etc/cups/lpoptions`, the
+default of the server.
+
+## What is sent
+
+- The document is always a PDF. The queue must accept `application/pdf`.
+- Copies, duplex, orientation, colour mode and paper come from the ticket.
+- A finished PDF can be submitted unchanged through <xref:PrintingTools.Core.IPrintDocumentSubmitter>.
+
+There is no print dialog: `PrintOptions.ShowPrintDialog` has no effect on printing.
+
+## Containers
+
+Creating files needs no CUPS, only fonts. To print, let the container reach a CUPS server, through `CUPS_SERVER` or by mounting the
+server's socket.
+
+## Verification
+
+CI prints on Ubuntu through the real CUPS server to a virtual printer that accepts only PDF, and checks the text that arrives. No
+physical printer has been tested yet.
 
 ## Related
 
-- [Samples and Harnesses](../guides/samples-and-harnesses.md)
+- [macOS](macos.md)
 - [Support Matrix](support-matrix.md)

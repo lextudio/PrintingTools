@@ -16,6 +16,8 @@ Changes in the lextudio fork that users notice, compared with upstream `0.1.0-al
 
 ### Changed
 
+- The NuGet package ids start with `LeXtudio.`, for example `LeXtudio.PrintingTools.Core`. Assemblies and namespaces are still named
+  `PrintingTools.*`.
 - `PrintingTools.Core` is independent of UI frameworks and no longer draws. Content implements `IPrintContent`, and rendering comes
   from an `IPrintRenderService`.
 - `PrintingToolsOptions.AdapterFactory` must be set; adapters are no longer found automatically.

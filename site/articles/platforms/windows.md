@@ -4,30 +4,32 @@ title: "Windows"
 
 # Windows
 
-`PrintingTools.Windows` integrates with the Win32 print subsystem and supports managed or vector-backed output.
+`PrintingTools.Windows` finds printers through the Windows spooler and prints XPS through the XPS Print API. Windows converts the XPS
+for the driver, so printers that do not understand XPS work too.
 
-## Supported environment
+## What works
 
-- Windows 10 1809 or later
-- x64 and ARM64 desktop workloads
-- Win32 spooler access with XPS-capable rendering paths
+- Listing printers, and finding the default one.
+- Printing documents, and following the job for up to a minute.
+- The print dialog of Windows, when `PrintOptions.ShowPrintDialog` is true.
+- Submitting a finished XPS document through <xref:PrintingTools.Core.IPrintDocumentSubmitter>, with the format
+  `application/vnd.ms-package.xps-document`.
 
-## Feature snapshot
+## Limits
 
-| Capability | Status |
-| --- | --- |
-| Printer enumeration | Supported |
-| Capability discovery | Supported |
-| Native dialog (`PrintDlgEx`) | Supported |
-| Managed PDF export | Supported |
-| XPS-style print submission | Supported |
-| Job monitoring | Supported |
+- Copies, duplex, colour and paper from the ticket or the dialog are not sent. The printer uses its own settings.
+- A finished PDF is refused, because Windows does not convert PDF for printers.
+- Capabilities are approximate: the paper sizes are a fixed list, and duplex and colour reflect the current settings of the printer.
+- Every printer is reported as online.
+- Jobs cannot be listed or cancelled.
+- A job that cannot be submitted raises `Failed` on `JobStatusChanged`; `PrintAsync` does not throw.
+- A printer selected through `PrintOptions.PrinterName` gets the job, but `session.Printer` and the capabilities are those of the
+  default printer. Use `PrintRequest.PreferredPrinterId` instead.
 
-## Operational notes
+## Verification
 
-- Vector output is the default and usually gives the smallest spool files.
-- Some older drivers behave better with raster output; switch off `UseVectorRenderer` when needed.
-- Capability downgrades are reflected back into the merged ticket and should be logged through diagnostics.
+CI prints through the real spooler to Microsoft Print to PDF and checks that a PDF comes out. No physical printer has been tested
+yet.
 
 ## Related
 

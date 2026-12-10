@@ -4,43 +4,90 @@ title: "Print Session Lifecycle"
 
 # Print Session Lifecycle
 
-The central unit of work in PrintingTools is <xref:PrintingTools.Core.PrintSession>.
+A <xref:PrintingTools.Core.PrintSession> is one document on its way to one printer.
 
-## Lifecycle stages
+## Request a session
 
-1. Build a <xref:PrintingTools.Core.PrintDocument>.
-2. Wrap it in a <xref:PrintingTools.Core.PrintRequest>.
-3. Call `RequestSessionAsync` on <xref:PrintingTools.Core.IPrintManager>.
-4. Optionally generate a <xref:PrintingTools.Core.PrintPreviewModel>.
-5. Print, export, or both.
+```csharp
+var request = report.CreatePrintRequest("Orders");
+request.PreferredPrinterId = new PrinterId("office"); // leave out for the default printer
+request.Ticket!.Copies = 2;
+request.Ticket.Duplex = DuplexingMode.TwoSidedLongEdge;
 
-## Session contents
+var session = await manager.RequestSessionAsync(request);
+foreach (var warning in session.Ticket.Warnings)
+{
+    Console.WriteLine(warning.Message);
+}
+```
 
-A session captures:
+`RequestSessionAsync` finds the printer, reads its capabilities, and compares the ticket with them. A setting that the printer
+does not support is replaced, and `session.Ticket.Warnings` says so. When the requested printer does not exist, the session
+uses the default printer, so check `session.Printer` if that matters. It is null when there is no printer at all.
 
-- the source document
-- the active <xref:PrintingTools.Core.PrintOptions>
-- the merged <xref:PrintingTools.Core.PrintTicketModel>
-- the selected printer and resolved capabilities
-- lifecycle notifications through `JobStatusChanged`
+## Options and ticket
 
-## Why capabilities are attached to the session
+A request has two sets of settings, and nothing copies values from one to the other:
 
-Capabilities depend on the selected device. By resolving them during session creation, PrintingTools can merge requested settings with what the target printer actually supports before the preview or print step executes.
+| | Controls | Examples |
+| --- | --- | --- |
+| <xref:PrintingTools.Core.PrintOptions> | How the pages are laid out and drawn | Paper size in inches, margins, page range, N-up |
+| <xref:PrintingTools.Core.PrintTicketModel> | What the printer is asked to do | Paper, copies, duplex, colour |
 
-## Preview path
+Set the paper and the orientation in both. `ReportDocument.CreatePrintRequest` does this for you.
 
-`CreatePreviewAsync` produces <xref:PrintingTools.Core.PrintPreviewModel> from the same session that will be printed. That is important because preview and final output should share the same pagination, ticket data, and rendering options.
+The Windows adapter does not send the ticket yet. See [Windows](../platforms/windows.md).
 
-## Print path
+## Print
 
-`PrintAsync` delegates to the active adapter:
+```csharp
+var finished = new TaskCompletionSource<PrintJobEventKind>();
+session.JobStatusChanged += (_, e) =>
+{
+    Console.WriteLine($"{e.Kind}: {e.Message}");
+    if (e.Kind is PrintJobEventKind.Completed or PrintJobEventKind.Failed or PrintJobEventKind.Cancelled)
+    {
+        finished.TrySetResult(e.Kind);
+    }
+};
 
-- Windows can submit XPS or managed PDF-backed jobs.
-- macOS can stream PDF payloads into `NSPrintOperation`.
-- Linux shells through CUPS utilities and optionally opens GTK or managed dialogs.
+await manager.PrintAsync(session);
+await Task.WhenAny(finished.Task, Task.Delay(TimeSpan.FromMinutes(1)));
+```
+
+`PrintAsync` returns when the job has been submitted, not when it has been printed. The process must stay alive to receive the
+later events. Always wait with a time limit: the last event can be `Unknown` when the system stops reporting the job.
+
+A job that cannot be submitted raises `Failed`. The CUPS adapter also throws; the Windows adapter only raises the event.
+
+`PrintOptions.ShowPrintDialog` is true by default, and `CreatePrintRequest` sets it to false. With true, Windows shows its print
+dialog first. CUPS has no dialog.
+
+## Write a file instead
+
+```csharp
+request.Options!.PdfOutputPath = "orders.pdf";
+request.Options.ShowPrintDialog = false;
+```
+
+With these options `PrintAsync` writes the file and does not print. On Windows a name that ends in `.xps` creates an XPS file.
+If you only need a file, `ReportDocument.ToPdf()` is simpler.
+
+## Follow and cancel jobs
+
+The CUPS adapter implements <xref:PrintingTools.Core.IPrintJobAdapter>:
+
+```csharp
+var jobs = (IPrintJobAdapter)new CupsPrintAdapterFactory().CreateAdapter()!;
+foreach (var job in await jobs.GetJobsAsync("office"))
+{
+    Console.WriteLine($"{job.Id} {job.Name} {job.State}");
+}
+
+await jobs.CancelJobAsync("office", jobId: 42);
+```
 
 ## Related
 
 - [Pagination and Layout Model](pagination-and-layout-model.md)
-- [Previews, Rendering, and Diagnostics](previews-rendering-and-diagnostics.md)
+- [Troubleshooting](../guides/troubleshooting.md)

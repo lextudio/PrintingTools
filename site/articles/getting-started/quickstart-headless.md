@@ -50,7 +50,7 @@ PrintServiceRegistry.Configure(new PrintingToolsOptions
 
 var manager = PrintServiceRegistry.EnsureManager();
 var request = report.CreatePrintRequest();
-request.Options!.PrinterName = "office"; // leave out for the default printer
+request.PreferredPrinterId = new PrinterId("office"); // leave out for the default printer
 var session = await manager.RequestSessionAsync(request);
 await manager.PrintAsync(session);
 ```

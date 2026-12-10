@@ -26,6 +26,10 @@ Layer-by-layer progress, removed pieces, and known gaps:
 | `PrintingTools.Windows` | none | Tested in CI through the real Windows spooler to Microsoft Print to PDF. Win32 queue discovery, capability inspection, submission through the XPS Print API, and job monitoring; copies, duplex, colour and paper are not sent yet; rendering arrives as an injected `IPrintRenderService`. |
 | `PrintingTools.Wpf` | WPF (LibreWPF) | Tested against a LibreWPF checkout, outside CI. `WpfVisualContent`, `PrintLayout` attached properties, and `WpfRenderService` (bitmaps, XPS, raster PDF). Page setup and preview dialogs are not written yet. |
 
+The NuGet package ids are these names with the prefix `LeXtudio.`, for example `LeXtudio.PrintingTools.Core`, because the
+`PrintingTools.*` ids on nuget.org belong to upstream. Assemblies and namespaces keep the names in the table. The packages
+are not on nuget.org yet.
+
 Nothing has been checked on a physical printer yet.
 
 There is no automatic adapter discovery any more: `PrintingToolsOptions.AdapterFactory` must be set, otherwise the
@@ -42,8 +46,7 @@ registry resolves an adapter that reports every operation as unsupported.
   `tests/PrintingTools.Tests`, and the vendored `exten/Avalonia` and `exten/wpf` submodules.
 - Added: `src/PrintingTools.Wpf`, `src/PrintingTools.Documents`, `samples/ConsolePrint`, and their tests.
 
-Except for the installation page and the headless quickstart, `docs/` and `site/` mostly describe the upstream
-Avalonia layout (including the removed harnesses and adapters) and have not been rewritten for this fork; the site is deployed manually until they are.
+`site/` documents this fork and is deployed manually. `docs/` is an archive of upstream's design notes and is not updated.
 
 ## Repository layout
 
@@ -56,7 +59,8 @@ Avalonia layout (including the removed harnesses and adapters) and have not been
 | `src/PrintingTools.Wpf` | WPF content, composer, and render service. Not packable yet. |
 | `samples/ConsolePrint` | Console app that lists printers, exports, and prints. |
 | `tests/` | xUnit suites for Core, Cups, Documents, Windows, and the WPF PDF writer. |
-| `docs/`, `site/` | Notes and the Lunet documentation site; mostly upstream-era. |
+| `site/` | The Lunet documentation site. |
+| `docs/` | Archive of upstream's design notes. |
 
 ## Building
 
@@ -104,15 +108,15 @@ branch, on pull requests, and on demand:
 - prints a document through each system's own print service: to `ippeveprinter` behind CUPS on Ubuntu and macOS, and to
   Microsoft Print to PDF on Windows;
 - builds the Lunet documentation site from `site/`;
-- packs `PrintingTools.Core`, `PrintingTools.Cups`, `PrintingTools.Documents`, and `PrintingTools.Windows`, and checks each package carries
-  this README and the license.
+- packs `LeXtudio.PrintingTools.Core`, `LeXtudio.PrintingTools.Cups`, `LeXtudio.PrintingTools.Documents`, and
+  `LeXtudio.PrintingTools.Windows`, and checks each package carries this README and the license.
 
 The WPF layer is not built there: it needs a LibreWPF checkout with `artifacts/ref`, so it stays a local, opt-in
 build until a runner can provision one.
 
 [`release.yml`](https://github.com/lextudio/PrintingTools/blob/openavalon/.github/workflows/release.yml) runs for `v*`
 tags and on demand: it builds, tests, packs the same four projects with the tag version, and attaches the
-packages to the GitHub release. It does not publish to NuGet — the package IDs belong to upstream.
+packages to the GitHub release. It does not publish to NuGet.
 
 ## Using it
 
@@ -227,10 +231,10 @@ package through `XpsDocument`.
 - [samples/ConsolePrint](https://github.com/lextudio/PrintingTools/tree/openavalon/samples/ConsolePrint) — the console sample.
 - [PORTING.md](https://github.com/lextudio/PrintingTools/blob/openavalon/PORTING.md) — layers, removed pieces, and what
   has actually been verified.
-- [docs/](https://github.com/lextudio/PrintingTools/tree/openavalon/docs) — design notes and platform guides from
-  upstream; use them for intent, not for current APIs.
-- [site/](https://github.com/lextudio/PrintingTools/tree/openavalon/site) — Lunet site sources; most articles
-  still describe the Avalonia-era package set. Build locally with `./build-docs.sh` and `./serve-docs.sh`.
+- [site/](https://github.com/lextudio/PrintingTools/tree/openavalon/site/articles) — the documentation site: concepts, guides,
+  platforms and reference. Build it locally with `./build-docs.sh` and `./serve-docs.sh`.
+- [docs/](https://github.com/lextudio/PrintingTools/tree/openavalon/docs) — design notes from upstream's Avalonia version, kept as
+  an archive.
 
 ## Upstream and license
 

@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>true</IsPackable>
-    <PackageId>PrintingTools.Core</PackageId>
+    <PackageId>LeXtudio.PrintingTools.Core</PackageId>
     <Description>UI-framework-neutral core of PrintingTools: print sessions, content model, pagination, geometry, diagnostics, and option models. No Avalonia or Skia dependency.</Description>
     <PackageTags>printing;cross-platform;pagination</PackageTags>
   </PropertyGroup>
