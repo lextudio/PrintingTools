@@ -4,63 +4,55 @@ title: "Installation"
 
 # Installation
 
-## Prerequisites
+This page describes the [lextudio fork](https://github.com/lextudio/PrintingTools), whose packages do not depend on a UI
+framework.
 
-| Requirement | Notes |
+## Choose the packages
+
+| Package | Use it to |
 | --- | --- |
-| .NET SDK | Use the .NET 10 SDK version pinned in `global.json`. |
-| Avalonia | The packages target Avalonia 11.x. |
-| Windows | Win32 print spooler and XPS-capable system components. |
-| macOS | Xcode command line tools for building the native preview bridge when building from source. |
-| Linux | `cups-client` plus GTK libraries when native dialog integration is desired. |
+| `PrintingTools.Core` | Work with documents, pagination, print sessions and tickets. The other packages bring it in. |
+| `PrintingTools.Documents` | Lay out text, tables and images, and create PDF and XPS files. |
+| `PrintingTools.Cups` | Print on Linux and macOS. |
+| `PrintingTools.Windows` | Print on Windows. |
 
-## Package install examples
+`PrintingTools.Wpf` is available from source only and needs a LibreWPF checkout; see the repository's README.
 
-Typical Avalonia application:
+## Requirements
 
-```bash
-dotnet add package PrintingTools
-dotnet add package PrintingTools.UI
-```
+| System | Needs |
+| --- | --- |
+| All | .NET 10 |
+| Linux | A CUPS server to print. Creating files needs none. Documents need at least one installed font, or fonts that the app ships. |
+| macOS | Nothing else; CUPS is part of the system. |
+| Windows | The print spooler service, which is part of the system. |
 
-Direct platform integration without the packaged UI:
+No native libraries or command-line tools are needed on any system.
 
-```bash
-dotnet add package PrintingTools.Core
-dotnet add package PrintingTools.Windows
-```
+## Get the packages
 
-Swap `PrintingTools.Windows` for `PrintingTools.MacOS` or `PrintingTools.Linux` as needed.
+The fork's packages are not on nuget.org. `PrintingTools.Core` and `PrintingTools.Windows` there come from the upstream
+project and do not work with the code on this site.
 
-## Build from source
-
-```bash
-git clone https://github.com/wieslawsoltes/PrintingTools.git
-cd PrintingTools
-dotnet restore PrintingTool.sln
-dotnet build PrintingTool.sln -c Release
-```
-
-## Native platform notes
-
-- `PrintingTools.MacOS` builds `PrintingToolsMacBridge.dylib` on macOS and packs it under `runtimes/osx/native`.
-- Linux headless runs rely on `lp` and `lpoptions` being available on the PATH.
-- Windows packaging and runtime behavior assume desktop-style Win32 printing, not UWP or WinUI print contracts.
-
-## Documentation toolchain
-
-This repository uses Lunet for the documentation site:
+Clone the fork's `openavalon` branch:
 
 ```bash
-dotnet tool restore
-./build-docs.sh
-./serve-docs.sh
+git clone --branch openavalon https://github.com/lextudio/PrintingTools.git
 ```
 
-Generated output is written to `site/.lunet/build/www`.
+Then reference the projects from your app:
 
-## Read next
+```bash
+dotnet add reference ../PrintingTools/src/PrintingTools.Documents
+dotnet add reference ../PrintingTools/src/PrintingTools.Cups
+```
 
-- [Quickstart Avalonia](quickstart-avalonia.md)
-- [Quickstart Headless](quickstart-headless.md)
-- [Platform Support Matrix](../platforms/support-matrix.md)
+Or build packages for a local NuGet source:
+
+```bash
+dotnet pack PrintingTools/PrintingTool.sln -c Release -o packages
+```
+
+## Next
+
+Continue with the [headless quickstart](quickstart-headless.md).

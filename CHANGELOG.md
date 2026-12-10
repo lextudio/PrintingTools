@@ -1,0 +1,34 @@
+# Changelog
+
+Changes in the lextudio fork that users notice, compared with upstream `0.1.0-alpha.1`. The fork has not been released yet.
+
+## Unreleased
+
+### Added
+
+- `PrintingTools.Documents`: lays out text, tables and images and writes PDF and XPS without a UI framework, for console apps,
+  services and containers. `samples/ConsolePrint` shows how to use it.
+- `PrintingTools.Cups`: prints on Linux and macOS over IPP, without native code or command-line tools. It connects through the
+  CUPS domain socket and then TCP, and honours the user's default printer.
+- `PrintingTools.Wpf`: WPF content and rendering on LibreWPF, from source only.
+- `IPrintDocumentSubmitter` sends a finished document: PDF with CUPS, XPS on Windows.
+- `IPrintJobAdapter` lists, reads and cancels CUPS jobs.
+
+### Changed
+
+- `PrintingTools.Core` is independent of UI frameworks and no longer draws. Content implements `IPrintContent`, and rendering comes
+  from an `IPrintRenderService`.
+- `PrintingToolsOptions.AdapterFactory` must be set; adapters are no longer found automatically.
+- `PrintOptions.PosterTileCount` is the most sheets a poster may use for one page. Posters use square grids, so 6 now gives 4
+  sheets, and less than 4 prints the page at its normal size.
+- Windows printing uses the XPS Print API instead of sending XPS to the queue as RAW data, so printers that do not understand XPS
+  work too.
+
+### Fixed
+
+- Posters left out part of the page and stretched it.
+
+### Removed
+
+- The Avalonia packages `PrintingTools` and `PrintingTools.UI`, and their samples.
+- `PrintingTools.Linux` and `PrintingTools.MacOS`, replaced by `PrintingTools.Cups`.

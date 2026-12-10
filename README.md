@@ -14,17 +14,19 @@ The fork exists so that a UI framework supplies only content and rendering, whil
 tickets, sessions, adapters — stays framework-neutral and reusable. LibreWPF's `System.Printing` builds on it.
 
 Layer-by-layer progress, removed pieces, and known gaps:
-[PORTING.md](https://github.com/lextudio/PrintingTools/blob/main/PORTING.md).
+[PORTING.md](https://github.com/lextudio/PrintingTools/blob/openavalon/PORTING.md).
 
 ## What is in this fork
 
 | Component | UI framework | State |
 | --- | --- | --- |
 | `PrintingTools.Core` | none | Tested. No Avalonia or Skia reference: geometry, content model (`IPrintContent`), pagination, preview model, ticket/capability/option models, diagnostics, and the `IPrintRenderService` hook that the UI layer implements. |
-| `PrintingTools.Cups` | none | Tested against an in-process fake CUPS server and read-only against a real local CUPS. Managed IPP/1.1 client (no libcups); submits `application/pdf` through Validate-Job + Print-Job. Covers Linux and macOS. |
+| `PrintingTools.Cups` | none | Tested against an in-process fake CUPS server, and in CI through the real CUPS of Linux and macOS to a virtual printer. Managed IPP/1.1 client (no libcups); submits `application/pdf` through Validate-Job + Print-Job and lists, follows and cancels jobs. Covers Linux and macOS. |
 | `PrintingTools.Documents` | none | Tested. Lays out text, tables and images (`ReportDocument`) and renders them (`DocumentRenderService`) as vector PDF and XPS with embedded font subsets. For console apps, services and containers. |
-| `PrintingTools.Windows` | none | Compiles; untested on Windows. Win32 queue discovery, capability inspection, submission through the XPS Print API, and job monitoring; rendering arrives as an injected `IPrintRenderService`. |
-| `PrintingTools.Wpf` | WPF (LibreWPF) | Compiles against LibreWPF, not yet run. `WpfVisualContent`, `PrintLayout` attached properties, and `WpfRenderService` (bitmaps, XPS, raster PDF). Page setup and preview dialogs are not written yet. |
+| `PrintingTools.Windows` | none | Tested in CI through the real Windows spooler to Microsoft Print to PDF. Win32 queue discovery, capability inspection, submission through the XPS Print API, and job monitoring; copies, duplex, colour and paper are not sent yet; rendering arrives as an injected `IPrintRenderService`. |
+| `PrintingTools.Wpf` | WPF (LibreWPF) | Tested against a LibreWPF checkout, outside CI. `WpfVisualContent`, `PrintLayout` attached properties, and `WpfRenderService` (bitmaps, XPS, raster PDF). Page setup and preview dialogs are not written yet. |
+
+Nothing has been checked on a physical printer yet.
 
 There is no automatic adapter discovery any more: `PrintingToolsOptions.AdapterFactory` must be set, otherwise the
 registry resolves an adapter that reports every operation as unsupported.
@@ -40,8 +42,8 @@ registry resolves an adapter that reports every operation as unsupported.
   `tests/PrintingTools.Tests`, and the vendored `exten/Avalonia` and `exten/wpf` submodules.
 - Added: `src/PrintingTools.Wpf`, `src/PrintingTools.Documents`, `samples/ConsolePrint`, and their tests.
 
-Most of `docs/` and `site/` still describe the upstream Avalonia layout (including the removed harnesses and
-adapters) and have not been rewritten for this fork; the site is deployed manually until they are.
+Except for the installation page and the headless quickstart, `docs/` and `site/` mostly describe the upstream
+Avalonia layout (including the removed harnesses and adapters) and have not been rewritten for this fork; the site is deployed manually until they are.
 
 ## Repository layout
 
@@ -73,7 +75,9 @@ dotnet test tests/PrintingTools.Cups.Tests
 dotnet test tests/PrintingTools.Documents.Tests
 ```
 
-`PrintingTools.Windows.Tests` runs on Windows; elsewhere it only checks the platform-independent paths.
+`PrintingTools.Windows.Tests` runs everywhere, but only checks the platform-independent paths outside Windows. Two tests print
+for real and are reported as skipped when their printer is missing: one needs Windows with Microsoft Print to PDF, the
+other a virtual CUPS printer that only CI sets up.
 
 ### The WPF layer needs a LibreWPF checkout
 
@@ -87,17 +91,18 @@ dotnet build src/PrintingTools.Wpf/PrintingTools.Wpf.csproj -p:LibreWpfRoot=/pat
 dotnet test tests/PrintingTools.Wpf.Tests -p:LibreWpfRoot=/path/to/LibreWPF/
 ```
 
-The WPF test project runs only the framework-free `RasterPdfWriter` tests. Compositing, XPS, and bitmap paths need
-LibreWPF's runtime assemblies in a LibreWPF.Sdk host: a plain test host fails to load LibreWPF's `WindowsBase`
-next to the shared framework's copy.
+The WPF tests load LibreWPF's runtime assemblies from that checkout's `artifacts/bin` into an isolated load context, and
+the bitmap and PDF tests need a GPU device. PORTING.md lists what they cover.
 
 ### Continuous integration
 
-[`ci.yml`](https://github.com/lextudio/PrintingTools/blob/main/.github/workflows/ci.yml) runs on pushes to any
+[`ci.yml`](https://github.com/lextudio/PrintingTools/blob/openavalon/.github/workflows/ci.yml) runs on pushes to any
 branch, on pull requests, and on demand:
 
 - restores and builds `PrintingTool.sln`, then runs the Core, CUPS, Documents, and Windows test projects on Ubuntu, macOS, and
   Windows;
+- prints a document through each system's own print service: to `ippeveprinter` behind CUPS on Ubuntu and macOS, and to
+  Microsoft Print to PDF on Windows;
 - builds the Lunet documentation site from `site/`;
 - packs `PrintingTools.Core`, `PrintingTools.Cups`, `PrintingTools.Documents`, and `PrintingTools.Windows`, and checks each package carries
   this README and the license.
@@ -105,7 +110,7 @@ branch, on pull requests, and on demand:
 The WPF layer is not built there: it needs a LibreWPF checkout with `artifacts/ref`, so it stays a local, opt-in
 build until a runner can provision one.
 
-[`release.yml`](https://github.com/lextudio/PrintingTools/blob/main/.github/workflows/release.yml) runs for `v*`
+[`release.yml`](https://github.com/lextudio/PrintingTools/blob/openavalon/.github/workflows/release.yml) runs for `v*`
 tags and on demand: it builds, tests, packs the same four projects with the tag version, and attaches the
 packages to the GitHub release. It does not publish to NuGet — the package IDs belong to upstream.
 
@@ -138,7 +143,7 @@ await manager.PrintAsync(await manager.RequestSessionAsync(report.CreatePrintReq
 
 Text is not shaped, so Arabic, Hebrew, Indic scripts and Thai do not print correctly, and there are no bitmap
 previews. See the
-[headless quickstart](https://github.com/lextudio/PrintingTools/blob/main/site/articles/getting-started/quickstart-headless.md)
+[headless quickstart](https://github.com/lextudio/PrintingTools/blob/openavalon/site/articles/getting-started/quickstart-headless.md)
 for fonts, printing existing PDF files, and the sample.
 
 ### Wire the services
@@ -199,6 +204,9 @@ await manager.PrintAsync(session);
 Pagination options (`LayoutKind`: standard, N-up, booklet, poster; page range; margins; orientation) travel in
 `PrintOptions`/`PrintTicketModel`, and adapters negotiate them against `PrintCapabilities`.
 
+`PosterTileCount` is the most sheets a poster may use for one page. Only square grids keep the page's proportions, so 4 to 8
+gives 4 sheets, 9 to 15 gives 9, and less than 4 prints the page at its normal size.
+
 ### Export without a printer
 
 ```csharp
@@ -215,16 +223,24 @@ package through `XpsDocument`.
 
 ## Documentation
 
-- [PORTING.md](https://github.com/lextudio/PrintingTools/blob/main/PORTING.md) — layers, removed pieces, and what
+- [CHANGELOG.md](https://github.com/lextudio/PrintingTools/blob/openavalon/CHANGELOG.md) — what changed in this fork.
+- [samples/ConsolePrint](https://github.com/lextudio/PrintingTools/tree/openavalon/samples/ConsolePrint) — the console sample.
+- [PORTING.md](https://github.com/lextudio/PrintingTools/blob/openavalon/PORTING.md) — layers, removed pieces, and what
   has actually been verified.
-- [docs/](https://github.com/lextudio/PrintingTools/tree/main/docs) — design notes and platform guides from
+- [docs/](https://github.com/lextudio/PrintingTools/tree/openavalon/docs) — design notes and platform guides from
   upstream; use them for intent, not for current APIs.
-- [site/](https://github.com/lextudio/PrintingTools/tree/main/site) — Lunet site sources; the articles still
-  describe the Avalonia-era package set. Build locally with `./build-docs.sh` and `./serve-docs.sh`.
+- [site/](https://github.com/lextudio/PrintingTools/tree/openavalon/site) — Lunet site sources; most articles
+  still describe the Avalonia-era package set. Build locally with `./build-docs.sh` and `./serve-docs.sh`.
 
 ## Upstream and license
 
 Upstream project: [wieslawsoltes/PrintingTools](https://github.com/wieslawsoltes/PrintingTools).
 
-MIT, see [LICENSE](https://github.com/lextudio/PrintingTools/blob/main/LICENSE). The original copyright notice
-(`Copyright (c) 2025 Wiesław Šoltés`) stays in place.
+MIT, see [LICENSE](https://github.com/lextudio/PrintingTools/blob/openavalon/LICENSE).
+
+- Copyright © 2025 Wiesław Šoltés (the original project)
+- Copyright © 2026 LeXtudio Inc. (this fork)
+
+## Acknowledgments
+
+Development of this fork is supported by Anthropic through the [Claude for Open Source](https://claude.com/contact-sales/claude-for-oss) program.

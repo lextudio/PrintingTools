@@ -82,6 +82,10 @@ with api.dotnet
             path: "../src/PrintingTools.Cups/PrintingTools.Cups.csproj"
         },
         {
+            name: "PrintingTools.Documents",
+            path: "../src/PrintingTools.Documents/PrintingTools.Documents.csproj"
+        },
+        {
             name: "PrintingTools.Windows",
             path: "../src/PrintingTools.Windows/PrintingTools.Windows.csproj"
         }
