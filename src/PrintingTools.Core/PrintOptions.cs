@@ -118,7 +118,8 @@ public sealed class PrintOptions
     public bool BookletBindLongEdge { get; set; } = true;
 
     /// <summary>
-    /// Indicates how many logical tiles should be produced per physical sheet when using poster mode.
+    /// The most sheets one page may be enlarged across in poster mode. The poster uses the largest square grid that fits
+    /// (4, 9, 16 ... sheets), because other grids would distort the page; below 4 the page keeps its size.
     /// </summary>
     public int PosterTileCount
     {

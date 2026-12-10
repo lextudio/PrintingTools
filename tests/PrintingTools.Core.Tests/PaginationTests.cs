@@ -115,14 +115,59 @@ public class PaginationTests
         Assert.All(content.Tiles, t => Assert.True(content.Bounds.Contains(t.Bounds)));
     }
 
-    [Fact]
-    public void PosterSplitsOnePageIntoRowsTimesColumnsTiles()
+    public static TheoryData<int, int, PageOrientation> PosterGrids()
     {
-        var options = new PrintOptions { LayoutKind = PrintLayoutKind.Poster, PosterTileCount = 6 };
-        var sheets = PrintPaginationUtilities.ApplyAdvancedLayout(new[] { Page(600, 400) }, options);
-        Assert.Equal(6, sheets.Count);
-        var tiles = sheets.Select(s => Assert.IsType<PosterTileContent>(s.Content)).ToList();
-        Assert.Equal(6, tiles.Select(t => (t.Row, t.Column)).Distinct().Count());
+        var data = new TheoryData<int, int, PageOrientation>();
+        foreach (var orientation in new[] { PageOrientation.Portrait, PageOrientation.Landscape })
+        {
+            foreach (var (count, grid) in new[] { (4, 2), (5, 2), (6, 2), (8, 2), (9, 3), (15, 3), (16, 4), (64, 8) })
+            {
+                data.Add(count, grid, orientation);
+            }
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(PosterGrids))]
+    public void PosterShowsTheWholePageOnceAndKeepsItsProportions(int tileCount, int grid, PageOrientation orientation)
+    {
+        var options = new PrintOptions { LayoutKind = PrintLayoutKind.Poster, PosterTileCount = tileCount, Orientation = orientation, Margins = new Thickness(0.5) };
+        var source = Assert.Single(Paginate(new StubContent(100, 100), options));
+        var area = source.Metrics!.ContentRect;
+
+        var sheets = PrintPaginationUtilities.ApplyAdvancedLayout(new[] { source }, options);
+
+        Assert.Equal(grid * grid, sheets.Count);
+        var windows = new List<Rect>();
+        foreach (var tile in sheets.Select(s => Assert.IsType<PosterTileContent>(s.Content)))
+        {
+            var transform = tile.GetSourceTransform();
+            Assert.Equal(grid, transform.M11, 9);
+            Assert.Equal(grid, transform.M22, 9);
+            // The part of the source page that the sheet's content area shows.
+            windows.Add(new Rect(area.Size).TransformToAABB(transform.Invert()));
+        }
+
+        // Equal parts in reading order, without gaps or overlaps, that together are the whole content area.
+        for (var i = 0; i < windows.Count; i++)
+        {
+            Assert.Equal(i % grid * area.Width / grid, windows[i].X, 6);
+            Assert.Equal(i / grid * area.Height / grid, windows[i].Y, 6);
+            Assert.Equal(area.Width / grid, windows[i].Width, 6);
+            Assert.Equal(area.Height / grid, windows[i].Height, 6);
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void PosterWithTooFewSheetsKeepsThePage(int tileCount)
+    {
+        var pages = new[] { Page(600, 400) };
+        Assert.Same(pages, PrintPaginationUtilities.ApplyAdvancedLayout(pages, new PrintOptions { LayoutKind = PrintLayoutKind.Poster, PosterTileCount = tileCount }));
     }
 
     [Fact]

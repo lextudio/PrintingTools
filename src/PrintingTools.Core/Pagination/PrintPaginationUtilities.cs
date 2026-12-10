@@ -366,8 +366,8 @@ public static class PrintPaginationUtilities
 
     private static IReadOnlyList<PrintPage> ApplyPosterLayout(IReadOnlyList<PrintPage> pages, PrintOptions options)
     {
-        var tileCount = Math.Max(1, options.PosterTileCount);
-        if (tileCount <= 1)
+        var grid = GetPosterGridSize(options.PosterTileCount);
+        if (grid <= 1)
         {
             return pages;
         }
@@ -384,16 +384,11 @@ public static class PrintPaginationUtilities
                 continue;
             }
 
-            var (rows, columns) = DeterminePosterGrid(tileCount, baseMetrics.PageSize);
-            var maxTiles = rows * columns;
-            var effectiveTiles = Math.Min(tileCount, maxTiles);
-            var tilesProduced = 0;
-
-            for (var row = 0; row < rows && tilesProduced < effectiveTiles; row++)
+            for (var row = 0; row < grid; row++)
             {
-                for (var column = 0; column < columns && tilesProduced < effectiveTiles; column++)
+                for (var column = 0; column < grid; column++)
                 {
-                    var tileVisual = new PosterTileContent(page, baseMetrics, row, column, rows, columns);
+                    var tileVisual = new PosterTileContent(page, baseMetrics, row, column, grid, grid);
 
                     var tileSettings = new PrintPageSettings
                     {
@@ -403,10 +398,9 @@ public static class PrintPaginationUtilities
                     };
 
                     var tileMetrics = PrintPageMetrics.Create(tileVisual, tileSettings);
-                    var isLastTile = tilesProduced == effectiveTiles - 1 && page.IsPageBreakAfter;
+                    var isLastTile = row == grid - 1 && column == grid - 1 && page.IsPageBreakAfter;
 
                     result.Add(new PrintPage(tileVisual, tileSettings, isLastTile, tileMetrics));
-                    tilesProduced++;
                 }
             }
         }
@@ -414,34 +408,12 @@ public static class PrintPaginationUtilities
         return new ReadOnlyCollection<PrintPage>(result);
     }
 
-    private static (int rows, int columns) DeterminePosterGrid(int tileCount, Size pageSize)
-    {
-        var count = Math.Max(tileCount, 1);
-        var targetAspect = pageSize.Height <= 0 ? 1d : pageSize.Width / pageSize.Height;
-        var bestRows = 1;
-        var bestColumns = count;
-        var bestScore = double.MaxValue;
-
-        for (var rows = 1; rows <= count; rows++)
-        {
-            var columns = (int)Math.Ceiling(count / (double)rows);
-            if (rows * columns < count)
-            {
-                continue;
-            }
-
-            var aspect = columns / (double)rows;
-            var score = Math.Abs(aspect - targetAspect);
-            if (score < bestScore)
-            {
-                bestScore = score;
-                bestRows = rows;
-                bestColumns = columns;
-            }
-        }
-
-        return (bestRows, bestColumns);
-    }
+    /// <summary>
+    /// Gets the rows, and equally the columns, of a poster that uses at most <paramref name="tileCount"/> sheets. Every sheet
+    /// has the shape of the source page, so only a square grid enlarges the page evenly; any other grid would stretch it or
+    /// leave sheets blank.
+    /// </summary>
+    internal static int GetPosterGridSize(int tileCount) => Math.Max(1, (int)Math.Sqrt(tileCount));
 
     private static PrintPage CreateBlankPage(PrintOptions options)
     {

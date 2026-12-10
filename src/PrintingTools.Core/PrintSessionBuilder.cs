@@ -100,36 +100,13 @@ public sealed class PrintSessionBuilder
                 break;
 
             case PrintLayoutKind.Poster:
-                ticket.Extensions["layout.poster.tileCount"] = options.PosterTileCount.ToString(CultureInfo.InvariantCulture);
-                var (rows, columns) = EstimatePosterGrid(options);
-                ticket.Extensions["layout.poster.rows"] = rows.ToString(CultureInfo.InvariantCulture);
-                ticket.Extensions["layout.poster.columns"] = columns.ToString(CultureInfo.InvariantCulture);
+                var grid = Pagination.PrintPaginationUtilities.GetPosterGridSize(options.PosterTileCount);
+                ticket.Extensions["layout.poster.tileCount"] = (grid * grid).ToString(CultureInfo.InvariantCulture);
+                ticket.Extensions["layout.poster.rows"] = grid.ToString(CultureInfo.InvariantCulture);
+                ticket.Extensions["layout.poster.columns"] = grid.ToString(CultureInfo.InvariantCulture);
                 break;
         }
 
         session.UpdateTicket(ticket, adoptWarnings: false);
-    }
-
-    private static (int rows, int columns) EstimatePosterGrid(PrintOptions options)
-    {
-        var count = Math.Max(1, options.PosterTileCount);
-        var rows = Math.Max(1, (int)Math.Round(Math.Sqrt(count)));
-        var columns = (int)Math.Ceiling(count / (double)rows);
-
-        if (options.Orientation == PageOrientation.Landscape && columns < rows)
-        {
-            (rows, columns) = (columns, rows);
-        }
-        else if (options.Orientation == PageOrientation.Portrait && rows < columns)
-        {
-            (rows, columns) = (columns, rows);
-        }
-
-        while (rows * columns < count)
-        {
-            columns++;
-        }
-
-        return (rows, columns);
     }
 }

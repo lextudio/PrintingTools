@@ -60,7 +60,8 @@ public sealed class NUpSheetContent : IPrintContent
 }
 
 /// <summary>
-/// One tile of a poster layout: a window onto a source page that is enlarged by the poster's row/column count.
+/// One tile of a poster layout: a window onto a source page that is enlarged by the poster's row/column count. The
+/// proportions are kept only when the rows and columns are equal, as they are in the grids pagination creates.
 /// <see cref="GetSourceTransform"/> returns the transform a renderer applies before drawing the source page.
 /// </summary>
 public sealed class PosterTileContent : IPrintContent
