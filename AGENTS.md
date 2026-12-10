@@ -6,7 +6,7 @@ repository as the submodule `external/PrintingTools`.
 
 ## Branches
 
-- Work ships from `openavalon`. `main` mirrors upstream (`wieslawsoltes/PrintingTools`) and has none of the fork's code or
+- Work ships from `openavalon`, the default branch. `main` mirrors upstream (`wieslawsoltes/PrintingTools`) and has none of the fork's code or
   documentation.
 - Push only when the user explicitly asks. Every push runs CI; a `v*` tag also creates a GitHub release.
 - Nothing is published to NuGet: the `PrintingTools.*` package ids there belong to upstream.
