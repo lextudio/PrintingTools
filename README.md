@@ -22,7 +22,8 @@ Layer-by-layer progress, removed pieces, and known gaps:
 | --- | --- | --- |
 | `PrintingTools.Core` | none | Tested. No Avalonia or Skia reference: geometry, content model (`IPrintContent`), pagination, preview model, ticket/capability/option models, diagnostics, and the `IPrintRenderService` hook that the UI layer implements. |
 | `PrintingTools.Cups` | none | Tested against an in-process fake CUPS server and read-only against a real local CUPS. Managed IPP/1.1 client (no libcups); submits `application/pdf` through Validate-Job + Print-Job. Covers Linux and macOS. |
-| `PrintingTools.Windows` | none | Compiles; untested on Windows. Win32 queue discovery, capability inspection, spool submission, and job monitoring; rendering arrives as an injected `IPrintRenderService`. |
+| `PrintingTools.Documents` | none | Tested. Lays out text, tables and images (`ReportDocument`) and renders them (`DocumentRenderService`) as vector PDF and XPS with embedded font subsets. For console apps, services and containers. |
+| `PrintingTools.Windows` | none | Compiles; untested on Windows. Win32 queue discovery, capability inspection, submission through the XPS Print API, and job monitoring; rendering arrives as an injected `IPrintRenderService`. |
 | `PrintingTools.Wpf` | WPF (LibreWPF) | Compiles against LibreWPF, not yet run. `WpfVisualContent`, `PrintLayout` attached properties, and `WpfRenderService` (bitmaps, XPS, raster PDF). Page setup and preview dialogs are not written yet. |
 
 There is no automatic adapter discovery any more: `PrintingToolsOptions.AdapterFactory` must be set, otherwise the
@@ -37,7 +38,7 @@ registry resolves an adapter that reports every operation as unsupported.
 - `PrintingTools.Linux` and `PrintingTools.MacOS` are removed; `PrintingTools.Cups` replaces them.
 - Removed: `src/PrintingTools.UI`, the `PrintingTools` Avalonia bootstrapper, all of `samples/` (the Avalonia sample and the platform harnesses),
   `tests/PrintingTools.Tests`, and the vendored `exten/Avalonia` and `exten/wpf` submodules.
-- Added: `src/PrintingTools.Wpf` and `tests/PrintingTools.Wpf.Tests`.
+- Added: `src/PrintingTools.Wpf`, `src/PrintingTools.Documents`, `samples/ConsolePrint`, and their tests.
 
 Most of `docs/` and `site/` still describe the upstream Avalonia layout (including the removed harnesses and
 adapters) and have not been rewritten for this fork; the site is deployed manually until they are.
@@ -48,9 +49,11 @@ adapters) and have not been rewritten for this fork; the site is deployed manual
 | --- | --- |
 | `src/PrintingTools.Core` | Framework-neutral pipeline described above. |
 | `src/PrintingTools.Cups` | CUPS/IPP adapter and IPP codec, with `CupsPrintAdapterFactory`. |
+| `src/PrintingTools.Documents` | Documents, layout, and PDF/XPS writers without a UI framework. |
 | `src/PrintingTools.Windows` | Win32 adapter, with `Win32PrintAdapterFactory`. |
 | `src/PrintingTools.Wpf` | WPF content, composer, and render service. Not packable yet. |
-| `tests/` | xUnit suites for Core, Cups, Windows, and the WPF PDF writer. |
+| `samples/ConsolePrint` | Console app that lists printers, exports, and prints. |
+| `tests/` | xUnit suites for Core, Cups, Documents, Windows, and the WPF PDF writer. |
 | `docs/`, `site/` | Notes and the Lunet documentation site; mostly upstream-era. |
 
 ## Building
@@ -61,12 +64,13 @@ Requires the .NET 10 SDK (`global.json` rolls forward from 10.0.100).
 dotnet build PrintingTool.sln -c Release
 ```
 
-The solution contains Core, Cups, Windows, and their test projects. It deliberately leaves out the WPF layer, which
+The solution contains Core, Cups, Documents, Windows, their test projects, and the console sample. It deliberately leaves out the WPF layer, which
 needs a LibreWPF checkout (`LibreWpfRoot`).
 
 ```bash
 dotnet test tests/PrintingTools.Core.Tests
 dotnet test tests/PrintingTools.Cups.Tests
+dotnet test tests/PrintingTools.Documents.Tests
 ```
 
 `PrintingTools.Windows.Tests` runs on Windows; elsewhere it only checks the platform-independent paths.
@@ -92,20 +96,50 @@ next to the shared framework's copy.
 [`ci.yml`](https://github.com/lextudio/PrintingTools/blob/main/.github/workflows/ci.yml) runs on pushes to any
 branch, on pull requests, and on demand:
 
-- restores and builds `PrintingTool.sln`, then runs the Core, CUPS, and Windows test projects on Ubuntu, macOS, and
+- restores and builds `PrintingTool.sln`, then runs the Core, CUPS, Documents, and Windows test projects on Ubuntu, macOS, and
   Windows;
 - builds the Lunet documentation site from `site/`;
-- packs `PrintingTools.Core`, `PrintingTools.Cups`, and `PrintingTools.Windows`, and checks each package carries
+- packs `PrintingTools.Core`, `PrintingTools.Cups`, `PrintingTools.Documents`, and `PrintingTools.Windows`, and checks each package carries
   this README and the license.
 
 The WPF layer is not built there: it needs a LibreWPF checkout with `artifacts/ref`, so it stays a local, opt-in
 build until a runner can provision one.
 
 [`release.yml`](https://github.com/lextudio/PrintingTools/blob/main/.github/workflows/release.yml) runs for `v*`
-tags and on demand: it builds, tests, packs the same three projects with the tag version, and attaches the
+tags and on demand: it builds, tests, packs the same four projects with the tag version, and attaches the
 packages to the GitHub release. It does not publish to NuGet — the package IDs belong to upstream.
 
 ## Using it
+
+### From a console app
+
+`PrintingTools.Documents` needs no UI framework:
+
+```csharp
+using PrintingTools.Core;
+using PrintingTools.Cups;
+using PrintingTools.Documents;
+
+var report = new ReportDocument(new ReportOptions { Paper = CommonPageMediaSizes.A4, Footer = "{page} / {pages}" })
+    .AddHeading("Orders")
+    .AddTable([new("Product", 3), new("Quantity", 1, HorizontalAlignment.Right)], [["Paper", "12"], ["Toner", "2"]]);
+
+File.WriteAllBytes("orders.pdf", report.ToPdf());
+
+var renderer = new DocumentRenderService();
+PrintServiceRegistry.Configure(new PrintingToolsOptions
+{
+    RenderService = renderer,
+    AdapterFactory = () => new CupsPrintAdapterFactory(renderer).CreateAdapter()!,
+});
+var manager = PrintServiceRegistry.EnsureManager();
+await manager.PrintAsync(await manager.RequestSessionAsync(report.CreatePrintRequest()));
+```
+
+Text is not shaped, so Arabic, Hebrew, Indic scripts and Thai do not print correctly, and there are no bitmap
+previews. See the
+[headless quickstart](https://github.com/lextudio/PrintingTools/blob/main/site/articles/getting-started/quickstart-headless.md)
+for fonts, printing existing PDF files, and the sample.
 
 ### Wire the services
 
@@ -114,7 +148,7 @@ using PrintingTools.Core;
 using PrintingTools.Core.Rendering;
 using PrintingTools.Cups;
 
-// Your UI layer supplies the renderer; the packages do not draw.
+// Your UI layer supplies the renderer; Core and the adapters do not draw.
 IPrintRenderService renderer = CreateRenderer();
 
 PrintServiceRegistry.Configure(new PrintingToolsOptions
@@ -126,8 +160,8 @@ PrintServiceRegistry.Configure(new PrintingToolsOptions
 var manager = PrintServiceRegistry.EnsureManager();
 ```
 
-`CreateRenderer()` stands for your implementation of `IPrintRenderService`. The WPF layer in this repository is
-one such implementation (see below); the NuGet packages do not ship a renderer, so a consumer supplies its own.
+`CreateRenderer()` stands for your implementation of `IPrintRenderService`. `DocumentRenderService` draws
+`ReportDocument` pages, and the WPF layer in this repository draws visuals (see below).
 On Windows, use `new Win32PrintAdapterFactory(renderer)` as the factory. Printer discovery and capability
 inspection work without a renderer; submission and export do not.
 

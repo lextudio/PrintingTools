@@ -1,6 +1,6 @@
 name: Release
 
-# Fork release: builds, tests, and packs the three packages this fork ships, then attaches them to the GitHub
+# Fork release: builds, tests, and packs the four packages this fork ships, then attaches them to the GitHub
 # release for the tag. Nothing is published to NuGet: the PrintingTools.* package IDs on nuget.org belong to
 # upstream, so publishing has to be agreed with the upstream owners first.
 
@@ -48,14 +48,14 @@ jobs:
       - name: Test
         run: |
           set -euo pipefail
-          for tests in PrintingTools.Core.Tests PrintingTools.Cups.Tests PrintingTools.Windows.Tests; do
+          for tests in PrintingTools.Core.Tests PrintingTools.Cups.Tests PrintingTools.Documents.Tests PrintingTools.Windows.Tests; do
             dotnet test "tests/$tests/$tests.csproj" -c Release --no-build
           done
 
       - name: Pack packages
         run: |
           set -euo pipefail
-          for project in PrintingTools.Core PrintingTools.Cups PrintingTools.Windows; do
+          for project in PrintingTools.Core PrintingTools.Cups PrintingTools.Documents PrintingTools.Windows; do
             dotnet pack "src/$project/$project.csproj" -c Release --no-restore \
               -o artifacts/packages \
               -p:Version=${{ steps.version.outputs.version }} \
@@ -65,7 +65,7 @@ jobs:
       - name: Verify packages
         run: |
           set -euo pipefail
-          for package in PrintingTools.Core PrintingTools.Cups PrintingTools.Windows; do
+          for package in PrintingTools.Core PrintingTools.Cups PrintingTools.Documents PrintingTools.Windows; do
             ls artifacts/packages/"$package".*.nupkg
             ls artifacts/packages/"$package".*.snupkg
             unzip -l artifacts/packages/"$package".*.nupkg | grep -F "README.md"

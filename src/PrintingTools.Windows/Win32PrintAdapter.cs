@@ -19,11 +19,12 @@ namespace PrintingTools.Windows;
 /// <summary>
 /// Windows implementation of <see cref="IPrintAdapter"/> using Win32/XPS interop rather than System.Printing.
 /// </summary>
-internal sealed class Win32PrintAdapter : IPrintAdapter
+internal sealed class Win32PrintAdapter : IPrintAdapter, IPrintDocumentSubmitter
 {
     private static readonly Vector TargetPrintDpi = new(300, 300);
     private static readonly Vector TargetPreviewDpi = new(144, 144);
     private const string DiagnosticsCategory = "Win32PrintAdapter";
+    private const string XpsFormat = "application/vnd.ms-package.xps-document";
 
     private readonly IPrintRenderService? _renderService;
 
@@ -31,7 +32,7 @@ internal sealed class Win32PrintAdapter : IPrintAdapter
 
     internal IPrintRenderService RequireRenderService() =>
         _renderService ?? throw new InvalidOperationException(
-            "Printing and document export need an IPrintRenderService from the UI layer (for example PrintingTools.Wpf).");
+            "Printing and document export need an IPrintRenderService from the UI layer (PrintingTools.Documents for console apps and services, PrintingTools.Wpf for WPF).");
 
     public Task<IReadOnlyList<PrinterInfo>> GetPrintersAsync(CancellationToken cancellationToken = default)
     {
@@ -215,13 +216,19 @@ internal sealed class Win32PrintAdapter : IPrintAdapter
 
         var layoutMetadata = LayoutMetadata.FromTicket(session.Ticket);
 
-        if (!TrySubmitRawJob(session, printerName, jobName, xpsBytes, layoutMetadata, out var jobId))
+        uint jobId;
+        try
+        {
+            jobId = await SubmitXpsAsync(printerName, jobName, xpsBytes, layoutMetadata, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is COMException or Win32Exception or DllNotFoundException or EntryPointNotFoundException)
         {
             PrintDiagnostics.Report(
                 DiagnosticsCategory,
                 "Submitting XPS spool job failed.",
-                context: new { Printer = printerName, session.Description });
-            session.NotifyJobEvent(PrintJobEventKind.Failed, $"Failed to submit print job '{jobName}' to '{printerName}'.");
+                ex,
+                new { Printer = printerName, session.Description });
+            session.NotifyJobEvent(PrintJobEventKind.Failed, $"Failed to submit print job '{jobName}' to '{printerName}': {ex.Message}", ex);
             return;
         }
 
@@ -282,9 +289,11 @@ internal sealed class Win32PrintAdapter : IPrintAdapter
     {
         if (!OperatingSystem.IsWindows())
         {
-            throw new PlatformNotSupportedException("The Windows print adapter can only be used on Windows.");
+            throw Unsupported();
         }
     }
+
+    private static PlatformNotSupportedException Unsupported() => new("The Windows print adapter can only be used on Windows.");
 
     private async Task<bool> ShowPrintDialogAsync(PrintSession session, CancellationToken cancellationToken)
     {
@@ -588,174 +597,99 @@ internal sealed class Win32PrintAdapter : IPrintAdapter
         Marshal.Copy(bytes, 0, destination, bytes.Length);
     }
 
-    private static bool TrySubmitRawJob(PrintSession session, string printerName, string documentName, byte[] payload, LayoutMetadata layout, out uint jobId)
+    public async Task<SubmittedDocument> SubmitDocumentAsync(
+        PrinterId printerId,
+        byte[] document,
+        string documentFormat,
+        string jobName,
+        PrintTicketModel? ticket = null,
+        CancellationToken cancellationToken = default)
     {
-        jobId = 0;
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentException.ThrowIfNullOrWhiteSpace(documentFormat);
+        if (document.Length == 0)
+        {
+            throw new ArgumentException("The document is empty.", nameof(document));
+        }
+
+        if (!string.Equals(documentFormat, XpsFormat, StringComparison.OrdinalIgnoreCase))
+        {
+            // Windows queues take what their driver understands. Windows converts XPS for every driver, but not PDF.
+            throw new NotSupportedException($"This adapter sends {XpsFormat} only, not '{documentFormat}'.");
+        }
+
         if (!OperatingSystem.IsWindows())
         {
-            return false;
+            throw Unsupported();
+        }
+
+        var name = string.IsNullOrWhiteSpace(jobName) ? "Print Job" : jobName;
+        var warnings = ticket is null
+            ? Array.Empty<CapabilityWarning>()
+            : new[] { CapabilityWarning.Create("TicketNotApplied", "The Windows adapter prints finished documents with the queue's own settings.") };
+        var jobId = await XpsPrintJob.SubmitAsync(printerId.Value, name, document, outputFile: null, cancellationToken).ConfigureAwait(false);
+        return new SubmittedDocument((int)jobId, warnings);
+    }
+
+    private static async Task<uint> SubmitXpsAsync(string printerName, string documentName, byte[] xps, LayoutMetadata layout, CancellationToken cancellationToken)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            throw Unsupported();
         }
 
         if (!Win32NativeMethods.OpenPrinter(printerName, out var handle, IntPtr.Zero))
         {
-            PrintDiagnostics.Report(
-                DiagnosticsCategory,
-                "OpenPrinter failed.",
-                context: new { Printer = printerName, Error = Win32NativeMethods.GetLastErrorMessage() });
-            return false;
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
         }
 
         using var printer = new PrinterHandle(handle);
-
-        IntPtr originalDevMode = IntPtr.Zero;
-        IntPtr updatedDevMode = IntPtr.Zero;
-        IntPtr printerInfoPtr = IntPtr.Zero;
+        var originalDevMode = IntPtr.Zero;
+        var updatedDevMode = IntPtr.Zero;
         var devModeApplied = false;
-
-        var docInfo = new Win32NativeMethods.DOC_INFO_1
-        {
-            pDocName = documentName,
-            pDatatype = "RAW",
-            pOutputFile = null
-        };
-
-        IntPtr docInfoPtr = IntPtr.Zero;
-        var docStarted = false;
-        int startDocResult = 0;
-
         try
         {
             if (TryCreateLayoutDevMode(printer.DangerousGetHandle(), printerName, layout, out originalDevMode, out updatedDevMode))
             {
-                printerInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<Win32NativeMethods.PRINTER_INFO_9>());
-                Marshal.StructureToPtr(new Win32NativeMethods.PRINTER_INFO_9 { pDevMode = updatedDevMode }, printerInfoPtr, fDeleteOld: false);
-
-                if (Win32NativeMethods.SetPrinter(printer.DangerousGetHandle(), 9, printerInfoPtr, 0))
-                {
-                    devModeApplied = true;
-                    PrintDiagnostics.Report(
-                        DiagnosticsCategory,
-                        "Applied layout overrides to DEVMODE.",
-                        context: new
-                        {
-                            Printer = printerName,
-                            layout.Kind,
-                            layout.NUpRows,
-                            layout.NUpColumns,
-                            layout.PosterRows,
-                            layout.PosterColumns,
-                            layout.BookletBindLongEdge
-                        });
-                }
-                else
-                {
-                    PrintDiagnostics.Report(
-                        DiagnosticsCategory,
-                        "SetPrinter (layout) failed; continuing with default DEVMODE.",
-                        context: new { Printer = printerName, Error = Win32NativeMethods.GetLastErrorMessage() });
-                }
-            }
-
-            docInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<Win32NativeMethods.DOC_INFO_1>());
-            Marshal.StructureToPtr(docInfo, docInfoPtr, fDeleteOld: false);
-
-            startDocResult = Win32NativeMethods.StartDocPrinter(printer.DangerousGetHandle(), 1, docInfoPtr);
-            if (startDocResult == 0)
-            {
+                devModeApplied = SetUserDevMode(printer, updatedDevMode);
                 PrintDiagnostics.Report(
                     DiagnosticsCategory,
-                    "StartDocPrinter failed.",
-                    context: new { Printer = printerName, Error = Win32NativeMethods.GetLastErrorMessage() });
-                session.NotifyJobEvent(PrintJobEventKind.Failed, $"StartDocPrinter failed for '{printerName}'.");
-                return false;
+                    devModeApplied ? "Applied layout overrides to DEVMODE." : "SetPrinter (layout) failed; continuing with default DEVMODE.",
+                    context: new { Printer = printerName, layout.Kind, Error = devModeApplied ? null : Win32NativeMethods.GetLastErrorMessage() });
             }
 
-            docStarted = true;
-            jobId = (uint)startDocResult;
-
-            if (Win32NativeMethods.StartPagePrinter(printer.DangerousGetHandle()) == 0)
-            {
-                PrintDiagnostics.Report(
-                    DiagnosticsCategory,
-                    "StartPagePrinter failed.",
-                    context: new { Printer = printerName, Error = Win32NativeMethods.GetLastErrorMessage() });
-                session.NotifyJobEvent(PrintJobEventKind.Failed, $"StartPagePrinter failed for '{printerName}'.");
-                return false;
-            }
-
-            try
-            {
-                var buffer = Marshal.AllocHGlobal(payload.Length);
-                try
-                {
-                    Marshal.Copy(payload, 0, buffer, payload.Length);
-                    if (!Win32NativeMethods.WritePrinter(printer.DangerousGetHandle(), buffer, (uint)payload.Length, out var written) ||
-                        written != payload.Length)
-                    {
-                        PrintDiagnostics.Report(
-                            DiagnosticsCategory,
-                            "WritePrinter failed.",
-                            context: new
-                            {
-                                Printer = printerName,
-                                Expected = payload.Length,
-                                Written = written,
-                                Error = Win32NativeMethods.GetLastErrorMessage()
-                            });
-                        session.NotifyJobEvent(PrintJobEventKind.Failed, $"WritePrinter failed for '{printerName}' after spooling {written} of {payload.Length} bytes.");
-                        return false;
-                    }
-                }
-                finally
-                {
-                    Marshal.FreeHGlobal(buffer);
-                }
-            }
-            finally
-            {
-                Win32NativeMethods.EndPagePrinter(printer.DangerousGetHandle());
-            }
+            var jobId = await XpsPrintJob.SubmitAsync(printerName, documentName, xps, outputFile: null, cancellationToken).ConfigureAwait(false);
+            PrintDiagnostics.Report(
+                DiagnosticsCategory,
+                "Submitted XPS payload via the XPS Print API.",
+                context: new { Printer = printerName, Bytes = xps.Length, JobId = jobId, layout.Kind });
+            return jobId;
         }
         finally
         {
-            if (docStarted)
+            if (devModeApplied)
             {
-                Win32NativeMethods.EndDocPrinter(printer.DangerousGetHandle());
+                SetUserDevMode(printer, originalDevMode);
             }
 
-            if (docInfoPtr != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(docInfoPtr);
-            }
-
-            if (devModeApplied && printerInfoPtr != IntPtr.Zero && originalDevMode != IntPtr.Zero)
-            {
-                Marshal.StructureToPtr(new Win32NativeMethods.PRINTER_INFO_9 { pDevMode = originalDevMode }, printerInfoPtr, fDeleteOld: false);
-                Win32NativeMethods.SetPrinter(printer.DangerousGetHandle(), 9, printerInfoPtr, 0);
-            }
-
-            if (printerInfoPtr != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(printerInfoPtr);
-            }
-
-            if (updatedDevMode != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(updatedDevMode);
-            }
-
-            if (originalDevMode != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(originalDevMode);
-            }
+            // FreeHGlobal ignores a null pointer.
+            Marshal.FreeHGlobal(updatedDevMode);
+            Marshal.FreeHGlobal(originalDevMode);
         }
+    }
 
-        PrintDiagnostics.Report(
-            DiagnosticsCategory,
-            "Submitted XPS payload via Win32 spooler.",
-            context: new { Printer = printerName, Bytes = payload.Length, JobId = jobId, layout.Kind });
-
-        return true;
+    private static bool SetUserDevMode(PrinterHandle printer, IntPtr devMode)
+    {
+        var info = Marshal.AllocHGlobal(Marshal.SizeOf<Win32NativeMethods.PRINTER_INFO_9>());
+        try
+        {
+            Marshal.StructureToPtr(new Win32NativeMethods.PRINTER_INFO_9 { pDevMode = devMode }, info, fDeleteOld: false);
+            return Win32NativeMethods.SetPrinter(printer.DangerousGetHandle(), 9, info, 0);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(info);
+        }
     }
 
     private static bool TryCreateLayoutDevMode(IntPtr printerHandle, string printerName, LayoutMetadata layout, out IntPtr originalDevMode, out IntPtr updatedDevMode)

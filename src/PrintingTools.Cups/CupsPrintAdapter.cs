@@ -26,9 +26,16 @@ public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter, I
     private readonly IPrintRenderService? _renderService;
     private readonly TimeSpan _jobPollInterval;
     private readonly TimeSpan _jobTimeout;
+    private readonly Func<string?> _userDefault;
 
     public CupsPrintAdapter(IppClient? client = null, IPrintRenderService? renderService = null, TimeSpan? jobPollInterval = null, TimeSpan? jobTimeout = null)
+        : this(client, renderService, jobPollInterval, jobTimeout, CupsUserDefaults.GetDefaultPrinter)
     {
+    }
+
+    internal CupsPrintAdapter(IppClient? client, IPrintRenderService? renderService, TimeSpan? jobPollInterval, TimeSpan? jobTimeout, Func<string?> userDefault)
+    {
+        _userDefault = userDefault;
         _client = client ?? new IppClient();
         _renderService = renderService;
         _jobPollInterval = jobPollInterval ?? TimeSpan.FromSeconds(2);
@@ -37,7 +44,7 @@ public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter, I
 
     internal IPrintRenderService RequireRenderService() =>
         _renderService ?? throw new InvalidOperationException(
-            "Printing and document export need an IPrintRenderService from the UI layer (for example PrintingTools.Wpf).");
+            "Printing and document export need an IPrintRenderService from the UI layer (PrintingTools.Documents for console apps and services, PrintingTools.Wpf for WPF).");
 
     public async Task<IReadOnlyList<PrinterInfo>> GetPrintersAsync(CancellationToken cancellationToken = default)
     {
@@ -47,6 +54,7 @@ public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter, I
         AddRequestedAttributes(request, CupsAttributeMapper.PrinterListAttributes);
         var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
+        defaultName = ChooseDefault(response, _userDefault(), defaultName);
         var printers = new List<PrinterInfo>();
         foreach (var group in response.AllGroups(IppTag.PrinterAttributes))
         {
@@ -136,10 +144,16 @@ public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter, I
             var printers = await GetPrintersAsync(cancellationToken).ConfigureAwait(false);
             var selected = request.PreferredPrinterId is { } preferred
                 ? printers.FirstOrDefault(p => p.Id == preferred)
-                : null;
+                : FindPrinter(printers, options.PrinterName);
             selected ??= printers.FirstOrDefault(p => p.IsDefault) ?? printers.FirstOrDefault();
             if (selected is not null)
             {
+                // Submission addresses the queue by options.PrinterName, so a display name becomes the queue name here.
+                if (options.PrinterName is not null && FindPrinter(printers, options.PrinterName) is { } named)
+                {
+                    session.Options.PrinterName = named.Id.Value;
+                }
+
                 session.AssignPrinter(selected);
             }
         }
@@ -358,6 +372,23 @@ public sealed class CupsPrintAdapter : IPrintAdapter, IPrintDocumentSubmitter, I
             session.NotifyJobEvent(PrintJobEventKind.Failed, $"Lost track of job '{jobName}' on '{printerName}': {ex.Message}", ex);
         }
     }
+
+    /// <summary>The user's default when the server lists that queue (as <c>lp</c> resolves it), else the server's own default.</summary>
+    private static string? ChooseDefault(IppMessage printers, string? userDefault, string? serverDefault) =>
+        userDefault is not null && printers.AllGroups(IppTag.PrinterAttributes)
+            .Any(g => string.Equals(g.GetString("printer-name"), userDefault, StringComparison.OrdinalIgnoreCase))
+            ? userDefault
+            : serverDefault;
+
+    /// <summary>
+    /// Maps a name given by the caller to the queue to address: printers show <c>printer-info</c> as their name, but
+    /// CUPS only knows the queue name.
+    /// </summary>
+    private static PrinterInfo? FindPrinter(IReadOnlyList<PrinterInfo> printers, string? name) =>
+        string.IsNullOrWhiteSpace(name)
+            ? null
+            : printers.FirstOrDefault(p => string.Equals(p.Id.Value, name, StringComparison.OrdinalIgnoreCase))
+              ?? printers.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
 
     private async Task<string?> GetDefaultPrinterNameAsync(CancellationToken cancellationToken)
     {

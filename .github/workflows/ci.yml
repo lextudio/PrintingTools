@@ -53,6 +53,11 @@ jobs:
           dotnet test tests/PrintingTools.Cups.Tests/PrintingTools.Cups.Tests.csproj -c Release --no-build
           --logger "trx;LogFileName=cups.trx" --results-directory test-results
 
+      - name: Test Documents
+        run: >
+          dotnet test tests/PrintingTools.Documents.Tests/PrintingTools.Documents.Tests.csproj -c Release --no-build
+          --logger "trx;LogFileName=documents.trx" --results-directory test-results
+
       - name: Test Windows adapter
         run: >
           dotnet test tests/PrintingTools.Windows.Tests/PrintingTools.Windows.Tests.csproj -c Release --no-build
@@ -117,7 +122,7 @@ jobs:
       - name: Pack packages
         run: |
           set -euo pipefail
-          for project in PrintingTools.Core PrintingTools.Cups PrintingTools.Windows; do
+          for project in PrintingTools.Core PrintingTools.Cups PrintingTools.Documents PrintingTools.Windows; do
             dotnet pack "src/$project/$project.csproj" -c Release --no-restore \
               -o artifacts/packages -p:ContinuousIntegrationBuild=true
           done
@@ -125,7 +130,7 @@ jobs:
       - name: Verify packages
         run: |
           set -euo pipefail
-          for package in PrintingTools.Core PrintingTools.Cups PrintingTools.Windows; do
+          for package in PrintingTools.Core PrintingTools.Cups PrintingTools.Documents PrintingTools.Windows; do
             ls artifacts/packages/"$package".*.nupkg
             ls artifacts/packages/"$package".*.snupkg
             unzip -l artifacts/packages/"$package".*.nupkg | grep -F "README.md"

@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PrintingTools.Windows\PrintingTools.Windows.csproj" />
+    <ProjectReference Include="..\..\src\PrintingTools.Documents\PrintingTools.Documents.csproj" />
   </ItemGroup>
 
 </Project>

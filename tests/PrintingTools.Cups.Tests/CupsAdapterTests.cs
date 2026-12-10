@@ -32,7 +32,7 @@ public class CupsAdapterTests
     private static PrintRequest Request() => new(PrintDocument.FromContent(new StubContent())) { Description = "Quarterly report" };
 
     private static CupsPrintAdapter Adapter(FakeCupsServer server, IPrintRenderService? render = null, TimeSpan? jobTimeout = null) =>
-        new(new IppClient(server.Endpoint), render, jobPollInterval: TimeSpan.FromMilliseconds(20), jobTimeout: jobTimeout);
+        new(new IppClient(server.Endpoint), render, TimeSpan.FromMilliseconds(20), jobTimeout, userDefault: () => null);
 
     private static Task<PrintJobEventKind> NextTerminal(PrintSession session)
     {

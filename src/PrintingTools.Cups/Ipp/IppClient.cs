@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 
 namespace PrintingTools.Cups.Ipp;
 
@@ -16,20 +17,92 @@ public sealed class IppClient : IDisposable
 {
     public static readonly Uri DefaultEndpoint = new("http://localhost:631/");
 
+    // macOS starts cupsd on demand through the first path and listens on no TCP port until then; the others are Linux.
+    private static readonly string[] DefaultSocketPaths = { "/private/var/run/cupsd", "/run/cups/cups.sock", "/var/run/cups/cups.sock" };
+
     private readonly HttpClient _http;
     private readonly bool _ownsHttp;
     private int _requestId;
 
     /// <param name="endpoint">The CUPS server root, for example <c>http://localhost:631/</c>.</param>
     /// <param name="httpClient">Optional client; when omitted one with a 30 second timeout is created.</param>
-    public IppClient(Uri? endpoint = null, HttpClient? httpClient = null)
+    /// <param name="unixSocketPath">
+    /// The CUPS domain socket to connect through; TCP to <paramref name="endpoint"/> is the fallback when it refuses. When
+    /// neither this, an endpoint nor a client is given, the socket comes from <see cref="ResolveSocketPathFromEnvironment"/>.
+    /// Ignored when <paramref name="httpClient"/> is supplied, because that client owns its connections.
+    /// </param>
+    public IppClient(Uri? endpoint = null, HttpClient? httpClient = null, string? unixSocketPath = null)
     {
+        UnixSocketPath = httpClient is not null ? null : unixSocketPath ?? (endpoint is null ? ResolveSocketPathFromEnvironment() : null);
         Endpoint = endpoint ?? ResolveEndpointFromEnvironment();
         _ownsHttp = httpClient is null;
-        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        _http = httpClient ?? CreateHttpClient(UnixSocketPath);
     }
 
     public Uri Endpoint { get; }
+
+    /// <summary>Gets the domain socket this client connects through, or <see langword="null"/> when it only uses TCP.</summary>
+    public string? UnixSocketPath { get; }
+
+    /// <summary>
+    /// The domain socket of the local CUPS server: <c>CUPS_SERVER</c> when it is a path, nothing when it names a host,
+    /// and otherwise the first well-known socket that exists.
+    /// </summary>
+    public static string? ResolveSocketPathFromEnvironment()
+    {
+        var server = Environment.GetEnvironmentVariable("CUPS_SERVER");
+        if (!string.IsNullOrWhiteSpace(server))
+        {
+            return server.StartsWith('/') ? server : null;
+        }
+
+        return OperatingSystem.IsWindows() ? null : DefaultSocketPaths.FirstOrDefault(File.Exists);
+    }
+
+    private static HttpClient CreateHttpClient(string? socketPath)
+    {
+        var timeout = TimeSpan.FromSeconds(30);
+        if (socketPath is null)
+        {
+            return new HttpClient { Timeout = timeout };
+        }
+
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = false, // a proxy would receive the request instead of the local socket
+            ConnectCallback = async (context, cancellationToken) =>
+            {
+                var local = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+                try
+                {
+                    await local.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), cancellationToken).ConfigureAwait(false);
+                    return new NetworkStream(local, ownsSocket: true);
+                }
+                catch (SocketException)
+                {
+                    local.Dispose(); // stale or forbidden socket file: the server may still listen on TCP
+                }
+                catch
+                {
+                    local.Dispose();
+                    throw;
+                }
+
+                var tcp = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                try
+                {
+                    await tcp.ConnectAsync(context.DnsEndPoint, cancellationToken).ConfigureAwait(false);
+                    return new NetworkStream(tcp, ownsSocket: true);
+                }
+                catch
+                {
+                    tcp.Dispose();
+                    throw;
+                }
+            },
+        };
+        return new HttpClient(handler) { Timeout = timeout };
+    }
 
     /// <summary>Honours <c>CUPS_SERVER</c> (host or host:port) and otherwise uses localhost:631.</summary>
     public static Uri ResolveEndpointFromEnvironment()
@@ -37,7 +110,7 @@ public sealed class IppClient : IDisposable
         var server = Environment.GetEnvironmentVariable("CUPS_SERVER");
         if (string.IsNullOrWhiteSpace(server) || server.StartsWith('/'))
         {
-            return DefaultEndpoint; // empty, or a unix-domain-socket path which this client does not use
+            return DefaultEndpoint; // empty, or a unix-domain-socket path (see ResolveSocketPathFromEnvironment): the URI still names localhost
         }
 
         var hostPort = server.Contains(':') ? server : server + ":631";

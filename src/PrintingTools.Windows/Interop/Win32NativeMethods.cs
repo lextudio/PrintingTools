@@ -55,14 +55,6 @@ internal static partial class Win32NativeMethods
         public uint AveragePPM;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    internal struct DOC_INFO_1
-    {
-        public string? pDocName;
-        public string? pOutputFile;
-        public string? pDatatype;
-    }
-
     internal unsafe struct DEVMODE
     {
         public const int CCHDEVICENAME = 32;
@@ -212,25 +204,9 @@ internal static partial class Win32NativeMethods
     [LibraryImport(WinSpool, SetLastError = true)]
     internal static partial int ClosePrinter(IntPtr hPrinter);
 
-    [LibraryImport(WinSpool, EntryPoint = "StartDocPrinterW", SetLastError = true)]
-    internal static partial int StartDocPrinter(IntPtr hPrinter, int Level, IntPtr pDocInfo);
-
     [LibraryImport(WinSpool, EntryPoint = "SetPrinterW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool SetPrinter(IntPtr hPrinter, int Level, IntPtr pPrinter, int Command);
-
-    [LibraryImport(WinSpool, SetLastError = true)]
-    internal static partial int EndDocPrinter(IntPtr hPrinter);
-
-    [LibraryImport(WinSpool, SetLastError = true)]
-    internal static partial int StartPagePrinter(IntPtr hPrinter);
-
-    [LibraryImport(WinSpool, SetLastError = true)]
-    internal static partial int EndPagePrinter(IntPtr hPrinter);
-
-    [LibraryImport(WinSpool, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static partial bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, uint dwCount, out uint dwWritten);
 
     [LibraryImport(WinSpool, EntryPoint = "GetJobW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
